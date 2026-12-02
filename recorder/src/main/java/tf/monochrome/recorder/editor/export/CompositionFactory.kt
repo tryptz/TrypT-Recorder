@@ -63,7 +63,7 @@ object CompositionFactory {
                 if (plan.primaryHasVideo) add(C.TRACK_TYPE_VIDEO)
                 if (plan.primaryHasAudio) add(C.TRACK_TYPE_AUDIO)
             }
-            sequences += sequence(context, types, plan.primary, plan.primaryHasAudio || routePreviewSilence) { media ->
+            sequences += sequence(context, types, plan.primary, plan.primaryHasAudio || routePreviewSilence, preview) { media ->
                 videoEffects(visuals, media, finish = !hasOverlay, music = music, frameRate = frameRate)
             }
         }
@@ -158,6 +158,7 @@ object CompositionFactory {
         types: Set<Int>,
         segments: List<Segment>,
         routesAudio: Boolean,
+        preview: Boolean = false,
         effects: (PlannedMedia) -> List<Effect>,
     ): EditedMediaItemSequence {
         val b = EditedMediaItemSequence.Builder(types)
@@ -168,11 +169,18 @@ object CompositionFactory {
                     s.media,
                     if (s.media.removeVideo) emptyList() else effects(s.media),
                     routesAudio,
+                    stillFps = if (preview) PREVIEW_STILL_FPS else s.media.stillFps,
                 ))
             }
         }
         return b.build()
     }
+
+    /**
+     * A picture in the preview is drawn this often: smooth enough to judge a
+     * visualizer by, at half the work of an export's default.
+     */
+    private const val PREVIEW_STILL_FPS = 30
 
     private fun addGap(
         builder: EditedMediaItemSequence.Builder,
@@ -221,7 +229,9 @@ object CompositionFactory {
         videoEffects: List<Effect>,
         routesAudio: Boolean = false,
         silent: Boolean = false,
+        stillFps: Int = m.stillFps,
     ): EditedMediaItem {
+        m.stillMime?.let { mime -> return still(m, mime, videoEffects, routesAudio, stillFps) }
         val clipping = MediaItem.ClippingConfiguration.Builder()
             .setStartPositionUs(m.clipStartUs)
             // Up to the end of the file: let the file say where that is, rather
@@ -254,9 +264,32 @@ object CompositionFactory {
     }
 
     /**
+     * A still picture as Media3 takes one: its type given rather than
+     * guessed, shown for the clip's length, at [fps] frames a second. Media3
+     * turns it upright by its EXIF orientation, as MediaProbe measured it.
+     * It has no sound; with the mixer on, its place on the main track is
+     * routed as silence like any other item whose sound is removed.
+     */
+    private fun still(m: PlannedMedia, mime: String, videoEffects: List<Effect>, routesAudio: Boolean, fps: Int): EditedMediaItem {
+        val ms = ((m.durationUs + 500) / 1000).coerceAtLeast(1)
+        val mediaItem = MediaItem.Builder().setUri(m.uri).setMimeType(mime).setImageDurationMs(ms).build()
+        val audio = if (routesAudio) {
+            listOf(SonicAudioProcessor().apply { setOutputSampleRateHz(MIX_SAMPLE_RATE) }, RouteAudio(m.role, silent = true))
+        } else {
+            emptyList()
+        }
+        return EditedMediaItem.Builder(mediaItem)
+            .setDurationUs(ms * 1000)
+            .setFrameRate(fps.coerceAtLeast(1))
+            .setEffects(Effects(audio, videoEffects))
+            .build()
+    }
+
+    /**
      * Geometry first (crop, rotate/flip, fit to the canvas), then colour at
-     * output size where it is cheapest, then grain, then fades and titles on
-     * top — so a fade ends on clean black and titles stay crisp.
+     * output size where it is cheapest, then the music visualizer, then
+     * grain, then fades and titles on top — so a fade ends on clean black and
+     * titles stay crisp, and the visualizer's bounce never moves a title.
      *
      * A chosen frame rate is applied after the clip's own picture is finished
      * and before anything laid over the whole timeline: frames are made from
@@ -359,7 +392,9 @@ object CompositionFactory {
     }
 
     private fun finishingEffects(v: PlannedVisuals, music: MusicLinkTimeline?): List<Effect> = buildList {
-        music?.let { add(MusicGrade(it, v.brightness, v.contrast, v.saturation)) }
+        music?.takeIf { it.hasLinks }?.let { add(MusicGrade(it, v.brightness, v.contrast, v.saturation)) }
+        // Over the graded picture and under the grain, so grain lies over the spectrum as over the rest.
+        v.visualizer?.let { add(MusicVisualizer(it, music?.spectrum)) }
         v.grain?.let { add(FilmGrain(it)) }
         if (v.fadeInUs > 0 || v.fadeOutUs > 0) add(FadeToBlack(v.fadeInUs, v.fadeOutUs, v.totalUs))
         if (v.texts.isNotEmpty()) add(OverlayEffect(v.texts.map { TimedText(it) }))

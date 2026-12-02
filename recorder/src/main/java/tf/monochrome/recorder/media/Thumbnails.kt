@@ -1,9 +1,11 @@
 package tf.monochrome.recorder.media
 
+import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -54,6 +56,7 @@ object Thumbnails {
     }
 
     suspend fun frame(context: Context, uri: String, timeUs: Long, heightPx: Int): Bitmap? {
+        if (isStill(context, uri)) return still(context, uri, heightPx)
         // Rounded to a quarter second for the quick look-up before the decode thread.
         val bucket = timeUs / 250_000 * 250_000
         val quickKey = "$uri@$bucket@$heightPx"
@@ -71,6 +74,39 @@ object Thumbnails {
                     syncUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
                     (heightPx * source.aspect).toInt().coerceAtLeast(8), heightPx,
                 )?.also { cache.put(key, it) }
+            }.getOrNull()
+        }
+    }
+
+    /** Whether a uri is a still picture; asking the resolver is a call to another process, so once each. */
+    private val stills = LruCache<String, Boolean>(256)
+
+    private fun isStill(context: Context, uri: String): Boolean = stills.get(uri) ?: (
+        runCatching { context.contentResolver.getType(uri.toUri())?.startsWith("image/") == true }.getOrDefault(false)
+            .also { stills.put(uri, it) }
+        )
+
+    /**
+     * A still picture is the same at every time: one bitmap a height, decoded
+     * at a fraction of its size and turned upright by its EXIF orientation
+     * ([ImageDecoder] does both).
+     */
+    private suspend fun still(context: Context, uri: String, heightPx: Int): Bitmap? {
+        val key = "$uri@still@$heightPx"
+        cache.get(key)?.let { return it }
+        return withContext(decode) {
+            cache.get(key) ?: runCatching {
+                val source = ImageDecoder.createSource(context.contentResolver, uri.toUri())
+                val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    val shortSide = minOf(info.size.width, info.size.height)
+                    decoder.setTargetSampleSize(Integer.highestOneBit((shortSide / (heightPx * 2)).coerceAtLeast(1)))
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+                val width = (heightPx * decoded.width / decoded.height.toFloat()).toInt().coerceAtLeast(8)
+                decoded.scale(width, heightPx).also {
+                    if (it !== decoded) decoded.recycle()
+                    cache.put(key, it)
+                }
             }.getOrNull()
         }
     }

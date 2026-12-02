@@ -248,7 +248,8 @@ class EditorViewModel(app: Application, private val projectId: String) : Android
     }
 
     suspend fun addPictureInPicture(uri: Uri) {
-        val ref = probeAll(listOf(uri)).firstOrNull { it.hasVideo }
+        // A picture-in-picture layer is a video; a still picture belongs on the main track.
+        val ref = probeAll(listOf(uri)).firstOrNull { it.hasVideo && !it.isStill }
         val current = project ?: return
         val next = ref?.let { media ->
             (0 until OVERLAY_LAYERS).asSequence().map { current.addOverlay(media, _playheadUs.value, it) }

@@ -1,12 +1,14 @@
 package tf.monochrome.recorder.media
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tf.monochrome.recorder.editor.model.MediaRef
@@ -14,6 +16,8 @@ import tf.monochrome.recorder.editor.model.MediaRef
 /** Reads what the editor needs to know about a file before it goes on the timeline. */
 object MediaProbe {
     suspend fun probe(context: Context, uri: Uri): MediaRef? = withContext(Dispatchers.IO) {
+        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (type != null && type.startsWith("image/")) return@withContext still(context, uri, type)
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(context, uri)
@@ -43,6 +47,50 @@ object MediaProbe {
             runCatching { r.release() }
         }
     }
+
+    /**
+     * A still picture: its size as shown, which for a photo the camera saved
+     * sideways means turned by its EXIF orientation — Media3 turns it the
+     * same way when it draws it. Only the header is read; nothing is decoded.
+     */
+    private fun still(context: Context, uri: Uri, type: String): MediaRef? = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var w = bounds.outWidth
+        var h = bounds.outHeight
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use {
+                ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+        if (orientation in SIDEWAYS) w = h.also { h = w }
+        if (w <= 0 || h <= 0) {
+            null
+        } else {
+            MediaRef(
+                uri = uri.toString(),
+                displayName = displayName(context, uri),
+                durationUs = MediaRef.STILL_MAX_US,
+                width = w,
+                height = h,
+                hasVideo = true,
+                hasAudio = false,
+                frameRate = MediaRef.STILL_FPS,
+                stillMime = type,
+            )
+        }
+    } catch (e: Exception) {
+        Log.w("MediaProbe", "cannot read picture $uri", e)
+        null
+    }
+
+    /** EXIF orientations that turn the picture a quarter turn, so width and height swap. */
+    private val SIDEWAYS = setOf(
+        ExifInterface.ORIENTATION_ROTATE_90,
+        ExifInterface.ORIENTATION_ROTATE_270,
+        ExifInterface.ORIENTATION_TRANSPOSE,
+        ExifInterface.ORIENTATION_TRANSVERSE,
+    )
 
     /**
      * Reads the timestamps of the first few hundred video frames — sample

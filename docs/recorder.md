@@ -9,7 +9,7 @@ repository; this repository is its standalone home.
 ## Build and test
 
 ```
-./gradlew :recorder:testDebugUnitTest    # 296 JVM tests, no device
+./gradlew :recorder:testDebugUnitTest    # 337 JVM tests, no device
 ./gradlew :recorder:lintDebug            # clean: 0 errors, 0 warnings
 ./gradlew :recorder:assembleDebug        # signed with the committed recorder/debug.keystore
 ./gradlew :recorder:assembleRelease      # R8-minified, ~7.3 MB
@@ -103,6 +103,22 @@ the rate while moving (`FrameTiming`) beside the file's average.
   `Pictures/TryptifyRecorder` — 320p, 480p or 640p on the short side (never
   above the source's), 10, 15, 20 or 25 fps. Every edit is in it: cuts, speed,
   canvas, look, titles, fades.
+- **Song + picture**: *Add clip* takes pictures as well as videos. A picture
+  lasts as long as the sound already on the timeline (10 s without any), and
+  adding a song to a project that ends on a picture stretches the picture to
+  the song's end — never shorter. It is drawn at the export's frame rate
+  (60 by default, the GIF's own for a GIF), so a visualizer over it moves
+  smoothly; the preview draws it at 30.
+- **Music visualizer** (*Audio → Visualizer*): the music drawn over the
+  picture on the GPU, the same in the preview and the export. Presets
+  *Nightcore* (a thin glowing line above the title, comets, a soft dream
+  glow and colour fringe), *Halo* (a filled ring that swells, particles, a
+  strong bounce), *Bars* and *Pulse* (no spectrum, only movement). Then
+  everything by hand: shape (line, bars, ring, none), filled, mirrored,
+  size, reach, weight, glow, colour fringe, colour, position — or drag it
+  on the preview and pinch to resize; sensitivity, smoothing and frequency
+  range; the picture's bounce and shake on the beat, dream glow and
+  vignette; particles and comets.
 - Music and other audio files on lanes. Assign clips to Dialogue, Device,
   Music or SFX, then open **Mixer** to set faders, pan, mute, solo and FX.
   Each role and Master has a reorderable chain with per-effect parameters,
@@ -149,6 +165,7 @@ recorder/src/main/java/tf/monochrome/recorder/
   editor/    model/  Project, Timeline ops, History      — pure, JVM-tested
              export/ ExportPlanner (pure) → CompositionFactory (Media3),
                      Effects, ExportManager
+                     Spectrum, Visualizers (pure) → MusicVisualizer (GL)
                      gif/ FrameSampler, YuvFrame, GifPalette, GifEncoder
                           (pure) ← GifTranscoder (MediaCodec)
              ui/     EditorViewModel, EditorScreen, TimelineView, ToolPanels
@@ -165,7 +182,8 @@ The rule that keeps it testable without a phone: decisions live in pure Kotlin
 `ButtonVisibility`, `StorageGuard`, `CleanupRules`, `BundleValidation`,
 `Timeline`, `History`, `ExportPlanner`, `FrameRetimer`, `CropBox`, `Grain`,
 `ClipTiming`, `CubeLut`, `CoverTracking` / `FramePicker` / `LumaGrid`,
-`PublishGate`, `MixerSnapshot`, `rulerTicks`, `labelRoom`, and for GIFs
+`PublishGate`, `MixerSnapshot`, `rulerTicks`, `labelRoom`, for the
+visualizer `Spectrum` / `SpectrumReader`, `Visualizers` and `Comets`, and for GIFs
 `FrameSampler`, `YuvFrame`, `GifPalette`, `GifEncoder`), and the
 Android/Media3 layers only carry them out.
 
@@ -450,6 +468,76 @@ Android/Media3 layers only carry them out.
   Not 1.11.x: it pulls kotlin-stdlib 2.2.10, newer than this build's Kotlin
   2.1.0 can read. `CompositionPlayer` is `@ExperimentalApi`.
 
+### The music visualizer
+
+Vizzy (vizzy.io) is the model: a song and a picture made into a music
+video, the picture moving with the beat under a spectrum, particles and
+light. Vizzy runs in a desktop browser only; this is the same idea built for
+a phone, inside the editor rather than beside it.
+
+- **It is one more effect in the chain, not a second renderer.**
+  `MusicVisualizer` is a Media3 `GlEffect` like `FilmGrain`, so the preview
+  and the export are the same Composition and look the same. It sits after
+  the picture is graded and before grain, fades and titles: grain lies over
+  the spectrum as over everything, a fade ends on black, and the bounce
+  never moves a title.
+- **The song is measured once, with the music links.** `MusicLinkAnalysis`
+  already renders the mixed Master through Media3's analyzer mode for the
+  links; with a visualizer on, the same pass also feeds `SpectrumAnalyzer`.
+  Its key holds only *whether* a spectrum is wanted, so every change of look
+  reuses the measurement, and the preview plays at once and is rebuilt when
+  the measurement arrives, as it is for links. The grade the links drive is
+  added only when there is a link, as before.
+- **What is measured is what the sound decides; the rest is applied when a
+  frame is read.** 64 bands evenly in pitch from 30 Hz to 16 kHz, 60 times a
+  second, one byte each (a third of a dB a step; about 14 MB an hour).
+  Sensitivity, smoothing and frequency range are applied by `SpectrumReader`
+  as each frame is drawn, so no slider measures the song again.
+- **Each measurement is centred on its time.** A Hann-windowed 2048-point FFT
+  of the mono mix around the moment, so a drum hit lands on the frame it is
+  heard on rather than 21 ms late. Levels are mean squares scaled so a
+  full-scale sine reads 0 dB in its band; the few bands narrower than an FFT
+  bin read the spectrum at their centre, so a 45 Hz note still shows.
+- **Smoothing looks back; it does not carry over.** A band jumps up at once
+  and falls back over the release: worked out from the measurements before
+  the time read, each counted down by exactly how long ago it was taken —
+  never from the frame drawn before. A seek, a 30 fps and a 165 fps export
+  and the preview therefore show the same value at the same moment. (Vizzy
+  ties smoothing to 60 "updates" a second, which is why its FAQ warns that
+  frame rates change the look.) A blend of neighbouring measurements was
+  counted down first and fell 30 % short of the release asked for.
+- **Higher bands are tilted up 3 dB an octave** from 1 kHz: music carries
+  less energy up there, and a flat reading left the right half of a line
+  still.
+- **The beat is the bass**, below 150 Hz with its own 120 ms release, eased
+  so quiet bass does nothing: it drives the bounce (up to 8 % larger) and
+  the shake. A shaken picture is drawn just large enough that its edge never
+  shows (`Visualizers.coverZoom`, measured in the picture's own share past
+  each edge — first written in the frame's and 1.5 px short).
+- **Particles and comets move with time, not with frames.** Specks rise by
+  time plus how loud the music has been (`SpectrumTimeline.travel`, summed
+  at measurement); comets are placed from the time alone (`Comets`). Both
+  are the same in preview, export and after a seek.
+- **One pass, GLSL ES 1.00, and the spectrum only where it is.** Every phone
+  that runs Media3 runs it. The spectrum (a 64-texel texture updated each
+  frame, read as a Catmull-Rom curve) is only evaluated inside the box its
+  shape and glow can reach; its distance is measured along the curve's slope
+  so a steep flank is as thick as a flat top. Media3's `GlProgram` sets one
+  value per uniform, so the comets are six `vec4`s rather than an array, and
+  every value goes through `setFloatsUniformIfPresent`: a driver that drops
+  an unused uniform cannot fail an export.
+- **Checked off the phone.** The shader source, taken from the Kotlin file,
+  was compiled and drawn with WebGL 1 (the same GLSL ES 1.00) in headless
+  Chromium over a nightcore picture with a music-shaped spectrum, for every
+  preset; the dream glow and the spectrum's glow were toned down from what
+  that showed. Not run on a phone's GPU yet.
+- **A picture is a Media3 image item.** Its type is given, not guessed (that
+  is how Media3 tells an image from a video); it is shown for the clip's
+  length at `PlannedMedia.stillFps`. Media3 turns it upright by its EXIF
+  orientation, so `MediaProbe` reports it that way too, and the timeline's
+  thumbnail comes from `ImageDecoder`, which does the same. It has no sound;
+  with the mixer on, its place is routed as silence like a muted clip.
+
 ### Editor audio routing
 
 The editor resamples decoded clips to 48 kHz. Each source carries its stereo
@@ -724,6 +812,23 @@ emulator, so none of it has run on a phone. Before a release, check at least:
       bundle zipped with a `media/` folder entry.
 - [ ] Backup: `adb shell bmgr backupnow` then restore — settings and drafts
       come back; stems, bundles, music and the crash report do not.
+- [ ] Song + picture: add a portrait phone photo (taken sideways, with an
+      EXIF rotation) — upright in the timeline, preview and export; add a
+      song — the picture stretches to the song's end; export at Source, 30
+      and 60 fps — the file lasts as long as the song at that rate; a PNG
+      and a WebP; a picture between two videos with the mixer on (sound
+      stays in step after it); a GIF of a picture with a visualizer.
+- [ ] Visualizer: each preset over a song — the spectrum moves in time with
+      the music in the preview and the export alike (compare one frame);
+      bass bounces, highs do not; a seek or a scrub shows the right shape at
+      once; smoothing changes how fast bands fall; frequency range narrows
+      what the line shows; drag and pinch on the preview move and size it,
+      each one undo step; a 30 fps and a 120 fps export of the same song look
+      the same at the same moment; a 4K 60 fps export of a long song keeps up
+      (logcat for dropped frames); with grain on, grain lies over the line;
+      a title stays still while the picture bounces; the preview plays at
+      once and the spectrum appears when the song has been measured; an HDR
+      video under a visualizer.
 - [ ] TalkBack: the export sheet's stepped sliders (Resolution, Frame rate,
       Quality) read their value and move a step with a swipe up or down;
       a timeline clip reads its name and length and "double tap to select";

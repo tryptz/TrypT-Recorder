@@ -14,12 +14,14 @@ import tf.monochrome.recorder.editor.model.ClipTiming
 import tf.monochrome.recorder.editor.model.SpeedKey
 import tf.monochrome.recorder.editor.model.OverlayClip
 import tf.monochrome.recorder.editor.model.Filter
+import tf.monochrome.recorder.editor.model.MediaRef
 import tf.monochrome.recorder.editor.model.Project
 import tf.monochrome.recorder.editor.model.TextPosition
 import tf.monochrome.recorder.editor.model.TimelineRate
 import tf.monochrome.recorder.editor.model.assignLanes
 import tf.monochrome.recorder.editor.model.durationUs
 import tf.monochrome.recorder.media.VideoCodec
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -96,6 +98,9 @@ data class PlannedMedia(
     /** Source time of the clip's original angle at the beginning of this item. */
     val pictureSourceStartUs: Long = clipStartUs,
     val role: AudioRole = AudioRole.DEVICE,
+    /** A still picture's type, shown for [durationUs] at [stillFps] frames a second; null for video. */
+    val stillMime: String? = null,
+    val stillFps: Int = 0,
 ) {
     val timing by lazy(LazyThreadSafetyMode.PUBLICATION) {
         ClipTiming(pictureSourceStartUs, pictureSourceStartUs + clipEndUs - clipStartUs, speed, speedKeys)
@@ -139,6 +144,8 @@ data class PlannedVisuals(
     val texts: List<PlannedText>,
     /** Film grain, or null for none; see [Grain]. */
     val grain: PlannedGrain? = null,
+    /** The music visualizer, or null for none; see [Visualizers]. */
+    val visualizer: PlannedVisualizer? = null,
 )
 
 data class ExportPlan(
@@ -216,6 +223,12 @@ object ExportPlanner {
 
         var cursor = 0L
         val angleAudio = mutableListOf<AudioClip>()
+        // A picture has no frames of its own: it is drawn as often as the video needs them.
+        val stillFps = when {
+            mode == ExportMode.GIF -> settings.gifFrameRate.fps
+            settings.frameRate != null -> ceil(settings.frameRate.numerator.toDouble() / settings.frameRate.denominator).toInt()
+            else -> MediaRef.STILL_FPS.toInt()
+        }
         val primary = project.clips.map { c ->
             val start = cursor
             cursor += c.durationUs
@@ -234,6 +247,28 @@ object ExportPlanner {
             val offset = angle?.offsetUs ?: 0
             if (mode == ExportMode.AUDIO_ONLY && !withSound) {
                 Segment.Gap(c.durationUs)
+            } else if (pictureSource.isStill) {
+                // Shown from its start, at normal speed, for exactly the clip's length on the timeline.
+                Segment.Media(
+                    PlannedMedia(
+                        uri = pictureSource.uri,
+                        sourceDurationUs = c.durationUs,
+                        clipStartUs = 0,
+                        clipEndUs = c.durationUs,
+                        speed = 1f,
+                        removeAudio = true,
+                        removeVideo = false,
+                        gain = 1f,
+                        role = c.role,
+                        fadeInUs = 0,
+                        fadeOutUs = 0,
+                        timelineStartUs = start,
+                        durationUs = c.durationUs,
+                        picture = if (mode.picture) c.picture else ClipPicture(),
+                        stillMime = pictureSource.stillMime,
+                        stillFps = stillFps,
+                    ),
+                )
             } else {
                 Segment.Media(
                     PlannedMedia(
@@ -312,6 +347,7 @@ object ExportPlanner {
             fadeOutUs = project.look.fadeOutUs.coerceIn(0, total / 2),
             totalUs = total,
             grain = Grain.plan(project.look),
+            visualizer = Visualizers.plan(project.visualizer),
             texts = project.texts.filter { settings.burnCaptions || !it.caption }.mapNotNull { t ->
                 val s = t.startUs.coerceIn(0, total)
                 val e = t.endUs.coerceIn(0, total)

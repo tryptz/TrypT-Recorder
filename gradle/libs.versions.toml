@@ -16,6 +16,9 @@ media3Editor = "1.10.1"
 # Tryptify's glass is built on. LiveGlassLens reads one of its internals by
 # name (see proguard-rules.pro), so move it only with that rule checked.
 haze = "1.7.1"
+# Reads a picture's EXIF orientation (MediaProbe). The version Media3 1.10.1
+# already brings in for the same job, so naming it adds nothing to the APK.
+exifinterface = "1.3.6"
 
 [libraries]
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
@@ -34,6 +37,7 @@ core-ktx = { group = "androidx.core", name = "core-ktx", version = "1.15.0" }
 kotlinx-coroutines = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-serialization = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 
+exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 media3-editor-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3Editor" }
 media3-editor-effect = { group = "androidx.media3", name = "media3-effect", version.ref = "media3Editor" }
 media3-editor-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3Editor" }

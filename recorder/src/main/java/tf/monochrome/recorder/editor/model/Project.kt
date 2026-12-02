@@ -24,7 +24,24 @@ data class MediaRef(
     val hasAudio: Boolean = true,
     /** Frames per second while the picture moves; 0 when unknown (or from a draft made before this was read). */
     val frameRate: Float = 0f,
-)
+    /**
+     * A still picture's type (image/jpeg, image/png, ...), or null for video
+     * and sound. A picture has no length of its own: its clip lasts as long
+     * as it is made, up to [STILL_MAX_US].
+     */
+    val stillMime: String? = null,
+) {
+    val isStill: Boolean get() = stillMime != null
+
+    companion object {
+        /** How long a picture's clip can be: an hour, past any song. */
+        const val STILL_MAX_US = 3_600_000_000L
+        /** A picture's length when the project has no sound for it to last. */
+        const val STILL_DEFAULT_US = 10_000_000L
+        /** Frames a second a picture is drawn at, so a visualizer over it moves smoothly. */
+        const val STILL_FPS = 60f
+    }
+}
 
 /** A piece of video on the main track. Clips play back to back, in order. */
 @Serializable
@@ -224,4 +241,5 @@ data class Project(
     val mixer: Mixer = Mixer(),
     val frameRate: TimelineRate = TimelineRate.FPS_60,
     val musicLinks: List<VisualLink> = emptyList(),
+    val visualizer: Visualizer = Visualizer(),
 )

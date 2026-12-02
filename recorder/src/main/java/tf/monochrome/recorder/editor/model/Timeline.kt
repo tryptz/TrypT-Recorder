@@ -42,9 +42,30 @@ fun Project.clipIndexAt(timeUs: Long): Int {
 
 fun Project.addClips(refs: List<MediaRef>): Project = copy(
     clips = clips + refs.filter { it.hasVideo && it.durationUs >= MIN_CLIP_US }.map { ref ->
-        VideoClip(id = newId(), source = ref, trimStartUs = 0, trimEndUs = ref.durationUs)
+        VideoClip(id = newId(), source = ref, trimStartUs = 0, trimEndUs = if (ref.isStill) stillLengthUs() else ref.durationUs)
     },
 )
+
+/** Where the project's free audio ends; 0 with none. */
+val Project.soundEndUs: Long get() = audio.maxOfOrNull { it.endUs } ?: 0L
+
+/** A new picture lasts as long as the sound already there, or [MediaRef.STILL_DEFAULT_US] without any. */
+private fun Project.stillLengthUs(): Long =
+    soundEndUs.coerceAtLeast(MediaRef.STILL_DEFAULT_US).coerceAtMost(MediaRef.STILL_MAX_US)
+
+/**
+ * With a picture last on the main track, it is stretched so the video lasts
+ * as long as the sound: a song added to a picture makes a video of the whole
+ * song. Only ever longer — a picture cut short on purpose stays cut while
+ * the sound is no longer than the video already is.
+ */
+fun Project.fitStillToSound(): Project {
+    val last = clips.lastOrNull()?.takeIf { it.source.isStill } ?: return this
+    val shortBy = soundEndUs - durationUs
+    if (shortBy <= 0) return this
+    val length = (last.durationUs + shortBy).coerceAtMost(MediaRef.STILL_MAX_US)
+    return copy(clips = clips.dropLast(1) + last.copy(trimStartUs = 0, trimEndUs = length, speed = 1f, speedKeys = emptyList()))
+}
 
 /** Cuts the clip under the playhead in two. */
 fun Project.splitAt(timeUs: Long): Project {
@@ -177,7 +198,7 @@ fun Project.addAudio(ref: MediaRef, atUs: Long): Project {
             trimEndUs = ref.durationUs,
             startUs = atUs.coerceAtLeast(0),
         ),
-    )
+    ).fitStillToSound()
 }
 
 fun Project.moveAudio(id: String, startUs: Long): Project = updateAudio(id) { it.copy(startUs = startUs.coerceAtLeast(0)) }

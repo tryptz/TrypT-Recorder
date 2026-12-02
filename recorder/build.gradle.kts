@@ -129,6 +129,8 @@ dependencies {
     implementation(libs.media3.editor.effect)
     implementation(libs.media3.editor.common)
     implementation(libs.media3.editor.exoplayer)
+    // A picture's orientation, as Media3 reads it when it draws the picture.
+    implementation(libs.exifinterface)
 
     // The liquid glass (ui/glass): the backdrop blur and the capture its live
     // lens bends.

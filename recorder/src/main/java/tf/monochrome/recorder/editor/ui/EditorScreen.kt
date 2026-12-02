@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.Grain
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -319,7 +320,7 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
                 if (project.clips.isEmpty()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(stringResource(R.string.editor_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Button(onClick = { clipPicker.launch(arrayOf("video/*")) }) { Text(stringResource(R.string.action_add_clip)) }
+                        Button(onClick = { clipPicker.launch(arrayOf("video/*", "image/*")) }) { Text(stringResource(R.string.action_add_clip)) }
                     }
                 } else {
                     Box(Modifier.aspectRatio(aspect.coerceIn(0.2f, 5f))) {
@@ -345,6 +346,14 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
+                        }
+                        if (tool == Tool.VISUALIZER && project.visualizer.enabled) {
+                            VisualizerOverlay(
+                                visualizer = project.visualizer,
+                                onChange = { v -> vm.preview { it.copy(visualizer = v) } },
+                                onGestureEnd = vm::commit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                         if (tool == Tool.CROP) {
                             val frame = shownFrame(project)
@@ -409,7 +418,7 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
                         tab = activeTab,
                         vm = vm,
                         openTool = { tool = it },
-                        addClip = { clipPicker.launch(arrayOf("video/*")) },
+                        addClip = { clipPicker.launch(arrayOf("video/*", "image/*")) },
                         addOverlay = { overlayPicker.launch(arrayOf("video/*")) },
                         addAudio = { showMusicLibrary = true },
                         addTextLabel = stringResource(R.string.text_default),
@@ -607,6 +616,7 @@ private fun actionsFor(
         )
         DockTab.AUDIO -> listOf(
             EditorAction(Icons.Filled.LibraryMusic, stringResource(R.string.action_add_audio), project.clips.isNotEmpty(), addAudio),
+            EditorAction(Icons.Filled.GraphicEq, stringResource(R.string.tool_visualizer), project.clips.isNotEmpty()) { openTool(Tool.VISUALIZER) },
             EditorAction(Icons.Filled.Tune, stringResource(R.string.pro_mixer), project.clips.isNotEmpty()) { openTool(Tool.MIXER) },
         )
         DockTab.TEXT -> listOf(
@@ -814,6 +824,7 @@ private fun ToolContent(
         Tool.FILTERS -> FiltersPanel(vm, project)
         Tool.ADJUST -> AdjustPanel(vm, project)
         Tool.GRAIN -> GrainPanel(vm, project)
+        Tool.VISUALIZER -> VisualizerPanel(vm, project)
         Tool.VIDEO_FADES -> VideoFadesPanel(vm, project)
         Tool.EXPORT -> ExportPanel(
             exportSettings, onExportSettings, pendingExports, bundleBusy, saveBundle, resumeExport, discardExport, onExport,
@@ -847,6 +858,7 @@ private fun toolTitle(t: Tool) = when (t) {
     Tool.FILTERS -> R.string.tool_filters
     Tool.ADJUST -> R.string.tool_adjust
     Tool.GRAIN -> R.string.tool_grain
+    Tool.VISUALIZER -> R.string.tool_visualizer
     Tool.VIDEO_FADES -> R.string.tool_fades
     Tool.MOTION -> R.string.editor_motion
     Tool.CLIP_GRADE -> R.string.editor_clip_grade

@@ -47,9 +47,18 @@ import tf.monochrome.recorder.editor.model.VisualLink
 private const val stepUs = 20_000L
 private const val framesPerStep = MIX_SAMPLE_RATE / 50
 
-/** Immutable, timeline-addressed control values shared by preview and rendering. */
-internal class MusicLinkTimeline(private val values: Map<String, FloatArray>) {
+/**
+ * Immutable, timeline-addressed control values shared by preview and
+ * rendering, and the measured [spectrum] when a visualizer asked for one.
+ */
+internal class MusicLinkTimeline(
+    private val values: Map<String, FloatArray>,
+    val spectrum: SpectrumTimeline? = null,
+) {
     operator fun contains(target: RecorderLinkTarget): Boolean = target.key in values
+
+    /** Whether any control follows the music; without, there is nothing to grade. */
+    val hasLinks: Boolean get() = values.isNotEmpty()
 
     fun value(target: RecorderLinkTarget, timeUs: Long): Float {
         val envelope = values[target.key] ?: return 0f
@@ -77,8 +86,12 @@ internal class MusicLinkTimeline(private val values: Map<String, FloatArray>) {
  * remembered so the preview does not start it again on every rebuild.
  */
 internal object MusicLinkAnalysis {
-    /** What an analysis depends on: the sound, and the links that listen to it. */
-    internal data class Key(val plan: ExportPlan, val links: List<VisualLink>)
+    /**
+     * What an analysis depends on: the sound, the links that listen to it,
+     * and whether a visualizer needs its [spectrum]. Nothing else about the
+     * visualizer is in it: every look is read from the same measurement.
+     */
+    internal data class Key(val plan: ExportPlan, val links: List<VisualLink>, val spectrum: Boolean = false)
 
     private class Running(val work: Deferred<MusicLinkTimeline>) {
         var waiters = 0
@@ -100,10 +113,11 @@ internal object MusicLinkAnalysis {
     private const val ORPHAN_GRACE_MS = 3_000L
     private const val KEEP = 4
 
-    /** Null when [project] has nothing to analyse: no active links, or no sound. */
+    /** Null when [project] has nothing to analyse: no active links and no visualizer, or no sound. */
     fun key(project: Project): Key? {
         val links = RecorderMusicLinks.clean(project.musicLinks).filterNot { it.paused }
-        if (links.isEmpty()) return null
+        val spectrum = project.visualizer.enabled
+        if (links.isEmpty() && !spectrum) return null
         val plan = (ExportPlanner.plan(project, ExportSettings(mode = ExportMode.AUDIO_ONLY)) as? PlanResult.Ok)?.plan
             ?: return null
         val mixer = plan.mixer ?: return null
@@ -112,7 +126,7 @@ internal object MusicLinkAnalysis {
         // mixer stays in the key: the links follow the processed Master signal,
         // which every fader, pan, mute, solo and running effect changes. Only
         // what cannot change that signal is left out (see signalOf).
-        return Key(plan.copy(mixer = signalOf(mixer)), links)
+        return Key(plan.copy(mixer = signalOf(mixer)), links, spectrum)
     }
 
     /**
@@ -207,7 +221,7 @@ internal object MusicLinkAnalysis {
     private suspend fun measure(context: Context, key: Key): MusicLinkTimeline {
         val plan = key.plan
         val mixer = requireNotNull(plan.mixer)
-        val collector = Collector(key.links, plan.durationUs)
+        val collector = Collector(key.links, plan.durationUs, key.spectrum)
         // Building the composition prepares the silence files gaps play: disk work, kept off the main thread.
         val composition = withContext(Dispatchers.IO) { CompositionFactory.build(context, plan) }
         // Never written by the analyzer's muxer; Transformer only asks for a path.
@@ -244,26 +258,29 @@ internal object MusicLinkAnalysis {
         return collector.finish()
     }
 
-    private class Collector(links: List<VisualLink>, durationUs: Long) {
+    private class Collector(links: List<VisualLink>, durationUs: Long, spectrum: Boolean) {
         private val bands = links.map { Band(it.shape) }
         private val keys = links.map { it.target }
-        private val output = Array(links.size) { FloatArray((durationUs / stepUs).toInt() + 2) }
+        private val steps = (durationUs / stepUs).toInt() + 2
+        private val output = Array(links.size) { FloatArray(steps) }
+        private val analyzer = if (spectrum) SpectrumAnalyzer(durationUs) else null
         private var tick = 0
         private var frame = 0
 
         @Synchronized
         fun accept(data: ByteBuffer, frames: Int, stride: Int) {
-            if (tick >= output[0].size) return
+            if (tick >= steps) return
             var offset = 0
             repeat(frames) {
                 val left = data.getShort(offset) / 32768f
                 val right = data.getShort(offset + 2) / 32768f
                 for (band in bands) band.feed(left, right)
+                analyzer?.feed(left, right)
                 offset += stride
                 frame++
                 if (frame == framesPerStep) {
                     step()
-                    if (tick >= output[0].size) return
+                    if (tick >= steps) return
                 }
             }
         }
@@ -276,12 +293,12 @@ internal object MusicLinkAnalysis {
 
         @Synchronized
         fun finish(): MusicLinkTimeline {
-            if (frame > 0 && tick < output[0].size) step()
-            while (tick < output[0].size) {
+            if (frame > 0 && tick < steps) step()
+            while (tick < steps) {
                 frame = framesPerStep
                 step()
             }
-            return MusicLinkTimeline(keys.indices.associate { keys[it] to output[it] })
+            return MusicLinkTimeline(keys.indices.associate { keys[it] to output[it] }, analyzer?.finish())
         }
     }
 
