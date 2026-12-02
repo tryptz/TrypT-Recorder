@@ -101,6 +101,17 @@ private val accents = listOf(
     Color(0xFF7CB1FF), Color(0xFF58DBC2), Color(0xFFC397FF), Color(0xFFFF9278), Color(0xFFC9EF40),
 )
 private val panelColor = Color(0xFF1F2025)
+
+/**
+ * An effect card's colours. One object for good: the theme hands it down as
+ * a static value, so a scheme made afresh each time the card recomposed —
+ * every knob step — redrew everything in the card, all 51 knobs of the EQ.
+ */
+private val fxCardScheme = darkColorScheme(
+    surfaceContainerLowest = Color(0xFF17171D),
+    surfaceContainerHighest = Color(0xFF343741),
+    onSurfaceVariant = Color(0xFFBCBBC5),
+)
 private val mutedText = Color(0xFFB6B7C0)
 private const val minimumDb = -60f
 private val maximumDb = gainDb(1.5f)
@@ -210,37 +221,41 @@ internal fun MixerPanel(vm: EditorViewModel, project: Project, playing: Boolean,
                         }
                         items(effects, key = { it.id }) { fx ->
                             val index = effects.indexOf(fx)
-                            val dragging = drag.draggingKey == fx.id
+                            // The callbacks hold the effect's id, not the effect: that is a
+                            // new object on every knob step, and callbacks made from it
+                            // would be new too, so no knob in the card could be skipped.
+                            val id = fx.id
+                            val dragging = drag.draggingKey == id
                             FxCard(
-                                fx, FxChainColors.categoryColor(fx.type.category), expanded == fx.id && !drag.isDragging,
+                                fx, FxChainColors.categoryColor(fx.type.category), expanded == id && !drag.isDragging,
                                 position = index + 1,
                                 modifier = Modifier.zIndex(if (dragging) 1f else 0f)
-                                    .graphicsLayer { translationY = drag.translationFor(fx.id) },
-                                dragHandle = Modifier.pointerInput(fx.id, drag) {
+                                    .graphicsLayer { translationY = drag.translationFor(id) },
+                                dragHandle = Modifier.pointerInput(id, drag) {
                                     detectDragGesturesAfterLongPress(
-                                        onDragStart = { drag.onDragStart(fx.id) },
+                                        onDragStart = { drag.onDragStart(id) },
                                         onDrag = { event, delta -> event.consume(); drag.onDrag(delta.y) },
                                         onDragEnd = { drag.onDragEnd(); reordered = null },
                                         onDragCancel = { drag.cancel(); reordered = null },
                                     )
                                 },
-                                open = { expanded = if (expanded == fx.id) null else fx.id },
+                                open = { expanded = if (expanded == id) null else id },
                                 canMoveUp = index > 0,
                                 canMoveDown = index < channel.effects.lastIndex,
                                 move = { step ->
                                     change(selectedRole) { bus ->
                                         val next = bus.effects.toMutableList()
-                                        val from = next.indexOfFirst { it.id == fx.id }
+                                        val from = next.indexOfFirst { it.id == id }
                                         if (from >= 0 && from + step in next.indices) {
                                             next.add(from + step, next.removeAt(from))
                                         }
                                         bus.copy(effects = next)
                                     }
                                 },
-                                remove = { change(selectedRole) { it.copy(effects = it.effects.filterNot { item -> item.id == fx.id }) } },
+                                remove = { change(selectedRole) { it.copy(effects = it.effects.filterNot { item -> item.id == id }) } },
                                 update = { preview, edit ->
                                     change(selectedRole, preview) { bus ->
-                                        bus.copy(effects = bus.effects.map { if (it.id == fx.id) edit(it) else it })
+                                        bus.copy(effects = bus.effects.map { if (it.id == id) edit(it) else it })
                                     }
                                 },
                                 commit = vm::commit,
@@ -263,9 +278,13 @@ internal fun MixerPanel(vm: EditorViewModel, project: Project, playing: Boolean,
                         val stripWidth = ((maxWidth - 6.dp * (channels.size - 1)) / channels.size).coerceAtLeast(66.dp)
                         Row(Modifier.fillMaxHeight().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             channels.forEachIndexed { i, role ->
+                                // The master's mix (and a role's that was never touched) is put
+                                // together afresh on every call; kept while its values are the
+                                // same, so a fader step redoes one strip, not all five.
+                                val current = project.mixer.channel(role)
                                 MixerStrip(
                                     name = channelName(role),
-                                    mix = project.mixer.channel(role),
+                                    mix = remember(current) { current },
                                     accent = accents[i],
                                     selected = selected == i,
                                     master = role == null,
@@ -474,8 +493,9 @@ private fun Modifier.verticalFader(): Modifier = layout { measurable, constraint
 @Composable
 private fun PeakMeter(level: (Int) -> Float, accent: Color, modifier: Modifier) {
     // [level] is read here, in the draw phase: a new reading redraws the meter
-    // without recomposing or measuring anything.
-    Canvas(modifier) {
+    // without recomposing or measuring anything. In a layer of its own, so
+    // that redraw is the meter's sixty bars and not every strip around it.
+    Canvas(modifier.graphicsLayer()) {
         val segments = 30
         val segmentHeight = size.height / segments
         val laneWidth = (size.width - 2.dp.toPx()) / 2f
@@ -511,12 +531,7 @@ private fun FxCard(
     update: (Boolean, (MixerFx) -> MixerFx) -> Unit,
     commit: () -> Unit,
 ) {
-    val scheme = darkColorScheme(
-        surfaceContainerLowest = Color(0xFF17171D),
-        surfaceContainerHighest = Color(0xFF343741),
-        onSurfaceVariant = Color(0xFFBCBBC5),
-    )
-    MaterialTheme(colorScheme = scheme) {
+    MaterialTheme(colorScheme = fxCardScheme) {
         Surface(modifier, shape = RoundedCornerShape(14.dp), color = Color(0xFF24242B), contentColor = Color.White) {
             Column(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {

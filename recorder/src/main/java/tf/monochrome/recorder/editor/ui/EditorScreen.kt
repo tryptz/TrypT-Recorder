@@ -387,6 +387,9 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
                 }
             }
 
+            // The step buttons hold the rate, not the project: that is a new
+            // object on every drag step, and the transport would be redone with it.
+            val stepRate = project.frameRate
             Transport(
                 playheadUs = playhead,
                 durationUs = project.durationUs,
@@ -395,8 +398,8 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
                 canUndo = h.canUndo,
                 canRedo = h.canRedo,
                 onPlay = vm::togglePlay,
-                onStepBack = { vm.scrubTo(project.frameRate.step(vm.playheadUs.value, forward = false)) },
-                onStepForward = { vm.scrubTo(project.frameRate.step(vm.playheadUs.value, forward = true)) },
+                onStepBack = { vm.scrubTo(stepRate.step(vm.playheadUs.value, forward = false)) },
+                onStepForward = { vm.scrubTo(stepRate.step(vm.playheadUs.value, forward = true)) },
                 onUndo = vm::undo,
                 onRedo = vm::redo,
             )
@@ -429,7 +432,11 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
                     .height(timelineHeight.coerceAtMost(260).dp),
             ) {
                 Timeline(
-                    project = project,
+                    clips = project.clips,
+                    audio = project.audio,
+                    texts = project.texts,
+                    overlays = project.overlays,
+                    markers = project.markers,
                     playheadUs = playhead,
                     selection = selection,
                     pixelsPerSecond = zoom.dp,
@@ -745,7 +752,7 @@ private fun ToolContent(
     when (tool) {
         Tool.NONE -> Unit
         Tool.TRIM -> {
-            clip?.let { c -> WithPlayhead(playheadUs) { ClipTrimPanel(vm, c, it) } }
+            clip?.let { c -> ClipTrimPanel(vm, c, playheadUs) }
             audio?.let { AudioTrimPanel(vm, it) }
         }
         Tool.SPEED -> clip?.let {
@@ -807,8 +814,8 @@ private fun ToolContent(
             }
         }
         Tool.AUDIO_FADES -> audio?.let { AudioFadesPanel(vm, it) }
-        Tool.AUDIO_POSITION -> audio?.let { a -> WithPlayhead(playheadUs) { AudioPositionPanel(vm, a, it) } }
-        Tool.TEXT -> text?.let { t -> WithPlayhead(playheadUs) { TextPanel(vm, t, it) } }
+        Tool.AUDIO_POSITION -> audio?.let { a -> AudioPositionPanel(vm, a, playheadUs) }
+        Tool.TEXT -> text?.let { t -> TextPanel(vm, t, playheadUs) }
         Tool.CROP -> CropPanel(vm, project, cropRatio, onCropRatio)
         Tool.CANVAS -> CanvasPanel(vm, project)
         Tool.FILTERS -> FiltersPanel(vm, project)

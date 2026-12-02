@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -64,11 +65,11 @@ import tf.monochrome.recorder.R
 import tf.monochrome.recorder.capture.formatDuration
 import tf.monochrome.recorder.editor.model.AudioClip
 import tf.monochrome.recorder.editor.model.AudioKind
-import tf.monochrome.recorder.editor.model.Project
+import tf.monochrome.recorder.editor.model.EditMarker
+import tf.monochrome.recorder.editor.model.OverlayClip
 import tf.monochrome.recorder.editor.model.TextItem
 import tf.monochrome.recorder.editor.model.VideoClip
 import tf.monochrome.recorder.editor.model.assignLanes
-import tf.monochrome.recorder.editor.model.durationUs
 import tf.monochrome.recorder.editor.export.ExportPlanner
 import tf.monochrome.recorder.media.Thumbnails
 import tf.monochrome.recorder.ui.DetachedTeal
@@ -98,10 +99,18 @@ private val AudioLaneHeight = 34.dp
  *
  * [playheadUs] is read only by the scroll-following effect, never while
  * composing, so playback scrolls the tracks without recomposing them.
+ *
+ * It takes the lists it draws, not the project: a drag of a look, grain or
+ * mixer control makes a new project many times a second with these very
+ * lists in it, and the timeline is then skipped instead of being rebuilt.
  */
 @Composable
 fun Timeline(
-    project: Project,
+    clips: List<VideoClip>,
+    audio: List<AudioClip>,
+    texts: List<TextItem>,
+    overlays: List<OverlayClip>,
+    markers: List<EditMarker>,
     playheadUs: () -> Long,
     selection: Selection,
     pixelsPerSecond: Dp,
@@ -114,7 +123,7 @@ fun Timeline(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val totalUs = project.durationUs
+    val totalUs = clips.sumOf { it.durationUs }
     // Compose cannot measure a layout wider than about 2^18 px; hold the zoom under that.
     val maxPxPerSec = 150_000f / max(totalUs / 1_000_000f, 1f)
     val pxPerSec = min(with(density) { pixelsPerSecond.toPx() }, maxPxPerSec)
@@ -146,10 +155,10 @@ fun Timeline(
         }
     }
 
-    val lanes = remember(project.audio) { assignLanes(project.audio) }
-    val markers = remember(project.markers, totalUs) { project.markers.filter { it.timeUs in 0..totalUs } }
-    val overlayLanes = remember(project.overlays, totalUs) {
-        ExportPlanner.visibleOverlays(project.overlays, totalUs)
+    val lanes = remember(audio) { assignLanes(audio) }
+    val shownMarkers = remember(markers, totalUs) { markers.filter { it.timeUs in 0..totalUs } }
+    val overlayLanes = remember(overlays, totalUs) {
+        ExportPlanner.visibleOverlays(overlays, totalUs)
             .groupBy { it.layer }.toSortedMap(reverseOrder()).values.toList()
     }
     val noRipple = remember { MutableInteractionSource() }
@@ -176,7 +185,7 @@ fun Timeline(
                     // The ruler's left edge sits half a screen into the scroll,
                     // so what is on screen starts at scroll − half.
                     Ruler(totalUs, pxPerSec, visibleFromPx = { scroll.value - halfPx }, viewportPx = viewportPx)
-                    markers.forEach { marker ->
+                    shownMarkers.forEach { marker ->
                         Box(Modifier.offset(x = usToDp(marker.timeUs)).width(3.dp).height(15.dp).background(TextAmber))
                     }
                 }
@@ -199,18 +208,22 @@ fun Timeline(
                     }
                 }
                 Row(Modifier.height(VideoLaneHeight)) {
-                    project.clips.forEach { clip ->
-                        ClipBlock(
-                            clip = clip,
-                            width = usToDp(clip.durationUs),
-                            selected = selection == Selection.Clip(clip.id),
-                            onClick = { onSelect(Selection.Clip(clip.id)) },
-                        )
+                    clips.forEach { clip ->
+                        // Keyed: a split, delete or move keeps every other
+                        // clip's block, and the thumbnails it has loaded.
+                        key(clip.id) {
+                            ClipBlock(
+                                clip = clip,
+                                width = usToDp(clip.durationUs),
+                                selected = selection == Selection.Clip(clip.id),
+                                onClick = { onSelect(Selection.Clip(clip.id)) },
+                            )
+                        }
                     }
                 }
-                if (project.texts.isNotEmpty()) {
+                if (texts.isNotEmpty()) {
                     Box(Modifier.fillMaxWidth().height(TextLaneHeight)) {
-                        project.texts.forEach { t ->
+                        texts.forEach { t ->
                             TextBlock(
                                 item = t,
                                 x = usToDp(t.startUs),
@@ -302,9 +315,28 @@ internal fun rulerTicks(totalSec: Float, stepSec: Float, pxPerSec: Float, fromPx
     return first..end
 }
 
+/**
+ * One thumbnail of a clip's strip, a composable of its own so that it is
+ * left alone unless its own picture changes. Inside [ClipBlock] every tile
+ * was redone whenever the clip was — each step of a volume, grade or motion
+ * slider, and once for every other tile's thumbnail arriving. The load is
+ * keyed by the quarter second [Thumbnails.frame] rounds to, so a trim that
+ * moves a tile's time within it does not ask again for the same picture.
+ */
+@Composable
+private fun ClipTile(uri: String, atUs: Long, heightPx: Int, modifier: Modifier) {
+    val context = LocalContext.current
+    val frame by produceState<android.graphics.Bitmap?>(null, uri, atUs / Thumbnails.BUCKET_US, heightPx) {
+        value = Thumbnails.frame(context, uri, atUs, heightPx)
+    }
+    val image = remember(frame) { frame?.asImageBitmap() }
+    Box(modifier) {
+        image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    }
+}
+
 @Composable
 private fun ClipBlock(clip: VideoClip, width: Dp, selected: Boolean, onClick: () -> Unit) {
-    val context = LocalContext.current
     val density = LocalDensity.current
     val heightPx = with(density) { VideoLaneHeight.roundToPx() }
     // Tiles about as wide as the lane is tall; never more than 30 per clip.
@@ -330,14 +362,7 @@ private fun ClipBlock(clip: VideoClip, width: Dp, selected: Boolean, onClick: ()
         Row(Modifier.fillMaxSize()) {
             repeat(tiles) { i ->
                 val atUs = clip.trimStartUs + ((i + 0.5f) / tiles * clip.sourceSpanUs).toLong()
-                val frame by produceState<android.graphics.Bitmap?>(null, clip.source.uri, atUs) {
-                    value = Thumbnails.frame(context, clip.source.uri, atUs, heightPx / 2)
-                }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    frame?.let {
-                        Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    }
-                }
+                ClipTile(clip.source.uri, atUs, heightPx / 2, Modifier.weight(1f).fillMaxHeight())
             }
         }
         Row(
