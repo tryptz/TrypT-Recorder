@@ -1,0 +1,39 @@
+package tf.monochrome.recorder.editor.ai
+
+/**
+ * whisper.cpp, through `librecorder_whisper.so` (recorder/src/main/cpp,
+ * whisper_jni.cpp). The library is loaded the first time this object is
+ * used — only when a song is transcribed — not when the app starts.
+ *
+ * Handles are native pointers owned by the caller: a model from [load] is
+ * released with [free], a job from [newJob] with [freeJob]. [transcribe]
+ * blocks until it is done or [cancel]led; [progress] and [status] may be read
+ * from any thread meanwhile.
+ */
+internal object WhisperNative {
+    init {
+        System.loadLibrary("recorder_whisper")
+    }
+
+    external fun systemInfo(): String
+
+    /** The model at [path], or 0 if it could not be read as one. */
+    external fun load(path: String): Long
+
+    external fun free(model: Long)
+
+    external fun newJob(): Long
+
+    external fun freeJob(job: Long)
+
+    external fun cancel(job: Long)
+
+    /** 0..100. */
+    external fun progress(job: Long): Int
+
+    /** 0 done, 1 cancelled, -1 failed. */
+    external fun status(job: Long): Int
+
+    /** 16 kHz mono [pcm] heard by [model]; the transcript's bytes ([WhisperTranscript]). */
+    external fun transcribe(model: Long, job: Long, pcm: FloatArray, language: String, threads: Int): ByteArray
+}

@@ -1,6 +1,8 @@
 package tf.monochrome.recorder.editor.ui
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileOpen
@@ -52,6 +55,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,6 +73,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -101,7 +106,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import tf.monochrome.recorder.R
+import tf.monochrome.recorder.editor.ai.LyricsTranscriber
+import tf.monochrome.recorder.editor.ai.WhisperModel
+import tf.monochrome.recorder.editor.ai.WhisperRules
 import tf.monochrome.recorder.editor.model.LyricAnimation
 import tf.monochrome.recorder.editor.model.LyricEdge
 import tf.monochrome.recorder.editor.model.LyricFormat
@@ -216,7 +225,7 @@ private fun lyricFormatLabel(f: LyricFormat) = when (f) {
 
 // ── Lines ───────────────────────────────────────────────────────────────
 
-private enum class LinesDialog { NONE, PASTE, IMPORT, EXPORT, SHIFT, SPEED }
+private enum class LinesDialog { NONE, PASTE, IMPORT, EXPORT, SHIFT, SPEED, AI }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -242,6 +251,7 @@ private fun LinesTab(
     }
 
     Column(Modifier.fillMaxSize()) {
+        AiProgress(vm)
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -249,6 +259,7 @@ private fun LinesTab(
             ToolChip(Icons.Filled.FileOpen, R.string.lyrics_import) {
                 if (lyrics.lines.isEmpty()) onImport(true) else dialog = LinesDialog.IMPORT
             }
+            ToolChip(Icons.Filled.AutoAwesome, R.string.ai_chip) { dialog = LinesDialog.AI }
             ToolChip(Icons.Filled.ContentPaste, R.string.lyrics_paste) { dialog = LinesDialog.PASTE }
             ToolChip(Icons.Filled.SaveAlt, R.string.lyrics_export, enabled = lyrics.lines.isNotEmpty()) { dialog = LinesDialog.EXPORT }
             ToolChip(Icons.Filled.Timer, R.string.lyrics_shift, enabled = lyrics.syncedCount > 0) { dialog = LinesDialog.SHIFT }
@@ -283,6 +294,11 @@ private fun LinesTab(
                     Text(stringResource(R.string.lyrics_import))
                 }
                 Text(stringResource(R.string.lyrics_import_hint), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                OutlinedButton(onClick = { dialog = LinesDialog.AI }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.AutoAwesome, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.ai_title))
+                }
                 OutlinedButton(onClick = { dialog = LinesDialog.PASTE }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.ContentPaste, null)
                     Spacer(Modifier.width(8.dp))
@@ -390,6 +406,7 @@ private fun LinesTab(
             editLyrics(vm) { it.shifted(delta) }
             dialog = LinesDialog.NONE
         }
+        LinesDialog.AI -> AiDialog(vm, hasLines = lyrics.lines.isNotEmpty(), close = { dialog = LinesDialog.NONE })
         LinesDialog.SPEED -> SpeedDialog(close = { dialog = LinesDialog.NONE }) { speed ->
             editLyrics(vm) { it.retimed(speed) }
             dialog = LinesDialog.NONE
@@ -889,4 +906,173 @@ private fun animationLabel(a: LyricAnimation) = when (a) {
     LyricAnimation.SLIDE -> R.string.lyrics_anim_slide
     LyricAnimation.POP -> R.string.lyrics_anim_pop
     LyricAnimation.TYPEWRITER -> R.string.lyrics_anim_typewriter
+}
+
+// ── Lyrics by AI ────────────────────────────────────────────────────────
+
+/** While a model downloads or listens: what it is doing, how far, and a way to stop it. */
+@Composable
+private fun AiProgress(vm: EditorViewModel) {
+    val state by vm.ai.collectAsStateWithLifecycle()
+    val (label, progress) = when (val s = state) {
+        EditorViewModel.AiState.Idle -> return
+        is EditorViewModel.AiState.Downloading -> stringResource(R.string.ai_downloading, stringResource(modelLabel(s.model))) to s.progress
+        is EditorViewModel.AiState.Working -> stringResource(
+            if (s.stage == LyricsTranscriber.Stage.HEARING) R.string.ai_stage_hearing else R.string.ai_stage_listening,
+        ) to s.progress
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("$label  ${(progress * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+        }
+        TextButton(onClick = vm::cancelAi) { Text(stringResource(R.string.action_cancel)) }
+    }
+}
+
+private fun modelLabel(m: WhisperModel) = when (m) {
+    WhisperModel.TINY -> R.string.ai_model_tiny
+    WhisperModel.BASE -> R.string.ai_model_base
+    WhisperModel.SMALL -> R.string.ai_model_small
+    WhisperModel.LARGE_TURBO -> R.string.ai_model_large
+}
+
+private fun modelHint(m: WhisperModel) = when (m) {
+    WhisperModel.TINY -> R.string.ai_model_tiny_hint
+    WhisperModel.BASE -> R.string.ai_model_base_hint
+    WhisperModel.SMALL -> R.string.ai_model_small_hint
+    WhisperModel.LARGE_TURBO -> R.string.ai_model_large_hint
+}
+
+/**
+ * Choosing a model and a language, and starting. A model not on the phone
+ * is downloaded from here first; one already there can be deleted; any
+ * whisper.cpp model file on the phone can be used instead.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val installed by vm.installedModels.collectAsStateWithLifecycle()
+    val hasCustom by vm.hasCustomModel.collectAsStateWithLifecycle()
+    val state by vm.ai.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshModels() }
+    // null: the model picked from the phone.
+    var chosen by rememberSaveable { mutableStateOf<WhisperModel?>(WhisperModel.DEFAULT) }
+    var useCustom by rememberSaveable { mutableStateOf(false) }
+    var language by rememberSaveable { mutableStateOf("auto") }
+    var replace by rememberSaveable { mutableStateOf(true) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            vm.importModel(uri)
+            useCustom = true
+        }
+    }
+    val busy = state != EditorViewModel.AiState.Idle
+    val ready = if (useCustom) hasCustom else chosen?.let { it in installed } == true
+
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(R.string.ai_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.ai_intro), style = MaterialTheme.typography.bodySmall)
+                WhisperModel.entries.forEach { m ->
+                    val on = !useCustom && chosen == m
+                    val downloading = (state as? EditorViewModel.AiState.Downloading)?.takeIf { it.model == m }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                            .clickable(role = Role.RadioButton) { chosen = m; useCustom = false }
+                            .semantics { selected = on }
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${stringResource(modelLabel(m))} · ${m.bytes / 1_000_000} MB",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(stringResource(modelHint(m)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!vm.modelFits(m)) {
+                                Text(stringResource(R.string.ai_model_memory), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            if (downloading != null) {
+                                LinearProgressIndicator(progress = { downloading.progress }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                            }
+                        }
+                        when {
+                            m in installed -> IconButton(onClick = { vm.deleteModel(m) }, enabled = !busy) {
+                                Icon(Icons.Filled.DeleteOutline, stringResource(R.string.ai_model_delete))
+                            }
+                            downloading != null -> TextButton(onClick = vm::cancelAi) { Text(stringResource(R.string.action_cancel)) }
+                            else -> TextButton(onClick = { chosen = m; useCustom = false; vm.downloadModel(m) }, enabled = !busy) {
+                                Text(stringResource(R.string.ai_model_download))
+                            }
+                        }
+                    }
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (useCustom) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .clickable(role = Role.RadioButton, enabled = hasCustom) { useCustom = true }
+                        .semantics { selected = useCustom }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.ai_model_custom), style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            stringResource(if (hasCustom) R.string.ai_model_custom_ready else R.string.ai_model_custom_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (hasCustom) {
+                        IconButton(onClick = { vm.deleteModel(null); useCustom = false }, enabled = !busy) {
+                            Icon(Icons.Filled.DeleteOutline, stringResource(R.string.ai_model_delete))
+                        }
+                    }
+                    TextButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) { Text(stringResource(R.string.ai_model_choose)) }
+                }
+
+                Text(stringResource(R.string.ai_language), style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    WhisperRules.LANGUAGES.forEach { code ->
+                        val name = if (code == "auto") stringResource(R.string.ai_language_auto) else Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH)
+                        FilterChip(selected = language == code, onClick = { language = code }, label = { Text(name) })
+                    }
+                }
+                if (hasLines) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = replace, onClick = { replace = true }, label = { Text(stringResource(R.string.lyrics_replace)) })
+                        FilterChip(selected = !replace, onClick = { replace = false }, label = { Text(stringResource(R.string.lyrics_add)) })
+                    }
+                }
+                Text(stringResource(R.string.ai_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    vm.transcribeLyrics(if (useCustom) null else chosen, language, replace || !hasLines)
+                    close()
+                },
+                enabled = ready && !busy,
+            ) { Text(stringResource(R.string.ai_start)) }
+        },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.action_done)) } },
+    )
 }

@@ -45,7 +45,9 @@ the Tryptify repository (where it grew out of Tryptify's debug screen
 recorder); this repository is its standalone home. One Gradle module,
 `:recorder`, no submodules. The editor's audio mixer is native C++
 (`recorder/src/main/cpp`, built with the NDK through CMake); everything else
-is Kotlin.
+is Kotlin. On-device lyrics transcription builds whisper.cpp (vendored in
+`recorder/src/main/cpp/whisper.cpp`, see its `PROVENANCE.md`) into a library
+of its own.
 
 **Read [`docs/recorder.md`](docs/recorder.md) before changing anything** — it
 explains why the capture engine, the foreground service and the editor are
@@ -70,7 +72,8 @@ All four are the gate for any change. Decisions live in pure Kotlin
 `CubeLut`, `CoverTracking`, `CropBox`, `Grain`, `FrameSampler`, `YuvFrame`,
 `GifPalette`, `GifEncoder`, `Spectrum`, `Visualizers`, `Comets`, `Lyrics`,
 `LyricSyncSession`, `LyricFormats`, `LyricsPlanner`, `LyricsTiming`,
-`LyricsLayout`, `TranscriptLyrics`, `Downsampler48to16`) precisely so the tests
+`LyricsLayout`, `TranscriptLyrics`, `Downsampler48to16`, `WhisperRules`,
+`WhisperTranscript`) precisely so the tests
 can hold them; when you change one of those rules, change its test, and never
 loosen a test to make it pass.
 

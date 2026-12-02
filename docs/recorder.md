@@ -9,10 +9,10 @@ repository; this repository is its standalone home.
 ## Build and test
 
 ```
-./gradlew :recorder:testDebugUnitTest    # 419 JVM tests, no device
+./gradlew :recorder:testDebugUnitTest    # 425 JVM tests, no device
 ./gradlew :recorder:lintDebug            # clean: 0 errors, 0 warnings
 ./gradlew :recorder:assembleDebug        # signed with the committed recorder/debug.keystore
-./gradlew :recorder:assembleRelease      # R8-minified, ~7.3 MB
+./gradlew :recorder:assembleRelease      # R8-minified, ~12 MB (whisper.cpp is ~4.7 MB of it)
 ```
 
 The app is in English only, and the build keeps only English resources
@@ -135,6 +135,13 @@ the rate while moving (`FrameTiming`) beside the file's average.
   capitals, colour, karaoke (word by word, from the file's word times or
   spread evenly), glow, shadow or box, an animation (fade, slide, pop,
   typewriter) and the next line shown dimmed.
+- **Lyrics by AI, on the phone** (*Lyrics → Lines → AI*): Whisper listens to
+  the song and writes the lyrics with a time for every word, through
+  whisper.cpp built into the app. Models — Tiny (32 MB), Base (60 MB, the
+  default), Small (190 MB), Large v3 Turbo (574 MB), all multilingual —
+  download once in the app and are checked against their SHA-256; or any
+  whisper.cpp model on the phone can be picked. The song's language is
+  detected or chosen. Nothing but the model download leaves the phone.
 - Music and other audio files on lanes. Assign clips to Dialogue, Device,
   Music or SFX, then open **Mixer** to set faders, pan, mute, solo and FX.
   Each role and Master has a reorderable chain with per-effect parameters,
@@ -627,14 +634,51 @@ a phone, inside the editor rather than beside it.
   would show the old times. Taps are timed from the player's own position,
   not the 30-a-second playhead, and moved earlier by a reaction allowance
   (0.1 s by default): a finger comes after the ear.
-- **Ready for on-device transcription, engine not yet chosen.**
-  `TranscriptLyrics` turns any speech model's segments (and word times) into
-  lyric lines: sound labels, ♪ and the sign-offs models invent over music
-  ("Thank you for watching") are dropped, a line repeated more than four
-  times in a row is a loop and cut, long lines split near the middle by
-  word time. `Downsampler48to16` turns the 48 kHz stereo mix into the
-  16 kHz mono speech models take, behind a 7.2 kHz low-pass so nothing
-  folds back. Neither is called from the app yet.
+
+### Lyrics by AI (whisper.cpp)
+
+- **whisper.cpp, vendored and built with the app.** `recorder/src/main/cpp/
+  whisper.cpp` is upstream v1.9.6, files unchanged, only what a CPU build
+  needs (`PROVENANCE.md` there says what and how to update). It is static
+  inside `librecorder_whisper.so`, a library of its own loaded the first
+  time a song is transcribed, so the app starts as before. CPU only, not
+  tuned to the build machine (`GGML_NATIVE` off: it must run on every
+  phone), no OpenMP runtime to ship. About 1.6 MB per ABI; the release APK
+  went from 7.5 to 12.2 MB. Letting the linker drop unused sections saved
+  under 1 % and was left out.
+- **The bridge keeps whisper.cpp's threads away from the JVM.**
+  `whisper_bridge.cpp` runs a transcription; progress and cancelling are
+  atomics the app polls and sets, never callbacks into Kotlin from a
+  worker thread. The transcript comes back as bytes, not a Java string: a
+  model may split a character across tokens, and JNI's string conversion
+  would choke on half of one; Kotlin decodes it leniently. Words are tokens
+  grouped at the byte level (a token with a leading space starts a word).
+- **Tuned for songs.** No previous text as a prompt (a repeating song
+  otherwise makes a model loop), non-speech tokens suppressed, a time for
+  every token. `TranscriptLyrics` then drops what is not lyrics — sound
+  labels, ♪, the sign-offs models invent over music ("Thank you for
+  watching") — cuts a line repeated more than four times in a row (a
+  loop), splits long lines near their middle by word time, and keeps the
+  word times for karaoke.
+- **It hears what the export would.** The project's mixed Master is rendered
+  through the same analyzer pass the music links use
+  (`MusicLinkAnalysis.renderMix`: nothing encoded, no file written) and made
+  16 kHz mono (`Downsampler48to16`, a 7.2 kHz low-pass so nothing folds
+  back). Up to half an hour.
+- **Models are pinned.** `WhisperModel` lists whisper.cpp's own quantised
+  builds from huggingface.co/ggerganov/whisper.cpp with their size and
+  SHA-256 as that repository gives them. A download is HTTPS only (redirects
+  followed by hand, any but HTTPS refused), hashed as it arrives, needs room
+  for itself and 200 MB more, and is kept only if it matches; a cancelled or
+  failed one leaves nothing. A model picked from the phone must start with
+  whisper.cpp's magic number. Models live in `whisper-models/`, left out of
+  backups. Threads: half the cores, two to four (the fast cores).
+- **Checked off the phone**: `recorder_whisper_test` (host, below) builds the
+  same bridge against the vendored source and transcribes whisper.cpp's JFK
+  sample with the Tiny model — the text, 22 word times in order, and a
+  cancelled run that stops at once. Not run on a phone, and not measured on
+  singing: songs are harder than speech, and how well each model hears
+  them is for the device checklist.
 - **Retiming for a nightcore edit divides every time by the speed**: lyrics
   timed to a song at its own speed, on an edit played 1.25× faster, sing
   every line sooner and quicker by that much.
@@ -749,7 +793,11 @@ clean):
   xorshift generator (`FastRandom`). Compactor no longer reallocates its
   delay when Attack moves.
 
-Host tests: `recorder_mixer_test` and `recorder_dsp_test`, which covers each
+Host tests: `recorder_whisper_test` transcribes a real recording when given
+a model and a 16 kHz WAV (it passes with a note otherwise):
+`WHISPER_TEST_MODEL=ggml-tiny-q5_1.bin WHISPER_TEST_WAV=jfk.wav ctest --test-dir /tmp/dsp`
+(the model from huggingface.co/ggerganov/whisper.cpp, the WAV from
+whisper.cpp's `samples/`). And `recorder_mixer_test` and `recorder_dsp_test`, which covers each
 fix above (its limiter attack, wet/dry and Stereo checks were run against the
 code before the fix and failed). Run them with
 `cmake -S recorder/src/main/cpp -B /tmp/dsp -G Ninja && cmake --build /tmp/dsp && ctest --test-dir /tmp/dsp`.
@@ -958,6 +1006,15 @@ emulator, so none of it has run on a phone. Before a release, check at least:
       with and without word times, glow at full reach not cut off, the next
       line under a two-line lyric; preview and export alike; export each
       format and read it in another app.
+- [ ] Lyrics by AI: download Base (progress, cancel half-way — nothing left
+      in `whisper-models/`), then transcribe a song in English and one in
+      Japanese with the language on Detect: lines land with word times
+      (karaoke follows the singing), no "Thank you for watching" or [Music];
+      cancel while listening stops within a second or two; the time it takes
+      for a 3-minute song on Tiny, Base and Small (logcat), and the memory;
+      Large v3 Turbo on a phone with 8 GB or more; a model file picked from
+      the phone, and a wrong file refused; airplane mode — a downloaded
+      model still works; a release build (R8) transcribes as the debug does.
 - [ ] TalkBack: the export sheet's stepped sliders (Resolution, Frame rate,
       Quality) read their value and move a step with a swipe up or down;
       a timeline clip reads its name and length and "double tap to select";

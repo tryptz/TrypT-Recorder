@@ -39,6 +39,9 @@ import tf.monochrome.recorder.RecorderApp
 import tf.monochrome.recorder.editor.export.CompositionFactory
 import tf.monochrome.recorder.editor.export.MusicLinkAnalysis
 import tf.monochrome.recorder.editor.export.MusicLinkTimeline
+import tf.monochrome.recorder.editor.ai.LyricsTranscriber
+import tf.monochrome.recorder.editor.ai.WhisperModel
+import tf.monochrome.recorder.editor.ai.WhisperModelStore
 import tf.monochrome.recorder.editor.model.LyricFormat
 import tf.monochrome.recorder.editor.model.LyricFormats
 import tf.monochrome.recorder.editor.model.VisualLink
@@ -386,6 +389,139 @@ class EditorViewModel(app: Application, private val projectId: String) : Android
         } catch (_: Exception) {
             message.value = context.getString(R.string.lyrics_import_error)
         }
+    }
+
+    // ── Lyrics by AI ───────────────────────────────────────────────────
+
+    /** What the on-device lyrics transcriber is doing. */
+    sealed interface AiState {
+        data object Idle : AiState
+        data class Downloading(val model: WhisperModel, val progress: Float) : AiState
+        data class Working(val stage: LyricsTranscriber.Stage, val progress: Float) : AiState
+    }
+
+    private val modelStore by lazy { WhisperModelStore(getApplication()) }
+    private val _ai = MutableStateFlow<AiState>(AiState.Idle)
+    val ai: StateFlow<AiState> = _ai.asStateFlow()
+    private val _installedModels = MutableStateFlow<Set<WhisperModel>>(emptySet())
+    val installedModels: StateFlow<Set<WhisperModel>> = _installedModels.asStateFlow()
+    private val _hasCustomModel = MutableStateFlow(false)
+    val hasCustomModel: StateFlow<Boolean> = _hasCustomModel.asStateFlow()
+    private var aiJob: Job? = null
+
+    fun refreshModels() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _installedModels.value = WhisperModel.entries.filter { modelStore.installed(it) }.toSet()
+            _hasCustomModel.value = modelStore.hasCustom()
+        }
+    }
+
+    /** Whether this phone has the memory [model] is likely to need. */
+    fun modelFits(model: WhisperModel): Boolean {
+        val memory = android.app.ActivityManager.MemoryInfo()
+        getApplication<Application>().getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(memory)
+        return memory.totalMem >= model.minRamBytes
+    }
+
+    fun downloadModel(model: WhisperModel) {
+        if (aiJob?.isActive == true) return
+        val context = getApplication<Application>()
+        aiJob = viewModelScope.launch {
+            _ai.value = AiState.Downloading(model, 0f)
+            try {
+                modelStore.download(model) { p -> _ai.value = AiState.Downloading(model, p) }
+                message.value = context.getString(R.string.ai_model_ready)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WhisperModelStore.ModelError) {
+                message.value = context.getString(modelErrorText(e.reason))
+            } catch (_: Exception) {
+                message.value = context.getString(R.string.ai_error_network)
+            } finally {
+                _ai.value = AiState.Idle
+                refreshModels()
+            }
+        }
+    }
+
+    fun deleteModel(model: WhisperModel?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (model == null) modelStore.deleteCustom() else modelStore.delete(model)
+            refreshModels()
+        }
+    }
+
+    suspend fun importModel(uri: Uri) {
+        val context = getApplication<Application>()
+        try {
+            modelStore.import(uri)
+            message.value = context.getString(R.string.ai_model_ready)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: WhisperModelStore.ModelError) {
+            message.value = context.getString(modelErrorText(e.reason))
+        } catch (_: Exception) {
+            message.value = context.getString(R.string.ai_error_not_model)
+        } finally {
+            refreshModels()
+        }
+    }
+
+    private fun modelErrorText(reason: WhisperModelStore.Reason) = when (reason) {
+        WhisperModelStore.Reason.NETWORK -> R.string.ai_error_network
+        WhisperModelStore.Reason.CHECKSUM -> R.string.ai_error_checksum
+        WhisperModelStore.Reason.SPACE -> R.string.ai_error_space
+        WhisperModelStore.Reason.NOT_A_MODEL -> R.string.ai_error_not_model
+    }
+
+    /**
+     * Listens to the song with [model] (null: the model picked from the
+     * phone) and puts the lines it hears in the lyrics — in place of those
+     * there with [replace], else after them. One undo step.
+     */
+    fun transcribeLyrics(model: WhisperModel?, language: String, replace: Boolean) {
+        val draft = project ?: return
+        if (aiJob?.isActive == true) return
+        val context = getApplication<Application>()
+        val file = if (model == null) modelStore.custom else modelStore.file(model)
+        aiJob = viewModelScope.launch {
+            _ai.value = AiState.Working(LyricsTranscriber.Stage.HEARING, 0f)
+            try {
+                val lines = LyricsTranscriber(context).transcribe(draft, file, language) { stage, p ->
+                    _ai.value = AiState.Working(stage, p)
+                }
+                if (lines.isEmpty()) {
+                    message.value = context.getString(R.string.ai_heard_nothing)
+                } else {
+                    edit { p ->
+                        val l = p.lyrics
+                        p.copy(lyrics = if (replace || l.lines.isEmpty()) l.copy(lines = lines) else l.copy(lines = l.lines + lines))
+                    }
+                    message.value = context.resources.getQuantityString(R.plurals.ai_heard, lines.size, lines.size)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LyricsTranscriber.TranscribeError) {
+                message.value = context.getString(
+                    when (e.reason) {
+                        LyricsTranscriber.Reason.NO_SOUND -> R.string.ai_error_no_sound
+                        LyricsTranscriber.Reason.TOO_LONG -> R.string.ai_error_too_long
+                        LyricsTranscriber.Reason.BAD_MODEL -> R.string.ai_error_not_model
+                        LyricsTranscriber.Reason.NO_ENGINE -> R.string.ai_error_engine
+                        LyricsTranscriber.Reason.FAILED -> R.string.ai_error_failed
+                    },
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "lyrics transcription", e)
+                message.value = context.getString(R.string.ai_error_failed)
+            } finally {
+                _ai.value = AiState.Idle
+            }
+        }
+    }
+
+    fun cancelAi() {
+        aiJob?.cancel()
     }
 
     suspend fun exportLyrics(uri: Uri, format: LyricFormat) {

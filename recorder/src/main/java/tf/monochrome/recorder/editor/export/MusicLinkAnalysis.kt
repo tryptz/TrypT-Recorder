@@ -219,43 +219,56 @@ internal object MusicLinkAnalysis {
      * nothing: no AAC is encoded and no file is written only to be deleted.
      */
     private suspend fun measure(context: Context, key: Key): MusicLinkTimeline {
-        val plan = key.plan
+        val collector = Collector(key.links, key.plan.durationUs, key.spectrum)
+        renderMix(context, key.plan, "music-links-analysis.m4a", collector::accept)
+        return collector.finish()
+    }
+
+    /**
+     * Plays [plan]'s whole soundtrack through the mixer and hands every block
+     * of the mixed Master to [tap] (16-bit stereo, the frame count and the
+     * bytes a frame), in Media3's analyzer mode: the audio pipeline and the
+     * mixer run, but nothing is encoded and no file is written — [scratch]
+     * only names one, as Transformer asks for a path. Shared by the music
+     * links' analysis and lyrics transcription. Transformer is driven from
+     * the main thread.
+     */
+    internal suspend fun renderMix(context: Context, plan: ExportPlan, scratch: String, tap: (ByteBuffer, Int, Int) -> Unit) {
         val mixer = requireNotNull(plan.mixer)
-        val collector = Collector(key.links, plan.durationUs, key.spectrum)
         // Building the composition prepares the silence files gaps play: disk work, kept off the main thread.
         val composition = withContext(Dispatchers.IO) { CompositionFactory.build(context, plan) }
-        // Never written by the analyzer's muxer; Transformer only asks for a path.
-        val unused = File(context.cacheDir, "music-links-analysis.m4a").absolutePath
-        suspendCancellableCoroutine { continuation ->
-            val transformer = ExperimentalAnalyzerModeFactory.buildAnalyzer(
-                context,
-                Transformer.Builder(context)
-                    .setAudioMixerFactory(RecorderAudioMixerFactory(mixer, audioTap = collector::accept))
-                    .addListener(object : Transformer.Listener {
-                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                            if (continuation.isActive) continuation.resume(Unit)
-                        }
+        val unused = File(context.cacheDir, scratch).absolutePath
+        withContext(Dispatchers.Main.immediate) {
+            suspendCancellableCoroutine { continuation ->
+                val transformer = ExperimentalAnalyzerModeFactory.buildAnalyzer(
+                    context,
+                    Transformer.Builder(context)
+                        .setAudioMixerFactory(RecorderAudioMixerFactory(mixer, audioTap = tap))
+                        .addListener(object : Transformer.Listener {
+                            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                if (continuation.isActive) continuation.resume(Unit)
+                            }
 
-                        override fun onError(
-                            composition: Composition,
-                            exportResult: ExportResult,
-                            exportException: ExportException,
-                        ) {
-                            if (continuation.isActive) continuation.resumeWithException(exportException)
-                        }
-                    })
-                    .build(),
-            )
-            continuation.invokeOnCancellation {
-                Handler(Looper.getMainLooper()).post { transformer.cancel() }
-            }
-            try {
-                transformer.start(composition, unused)
-            } catch (error: Exception) {
-                if (continuation.isActive) continuation.resumeWithException(error)
+                            override fun onError(
+                                composition: Composition,
+                                exportResult: ExportResult,
+                                exportException: ExportException,
+                            ) {
+                                if (continuation.isActive) continuation.resumeWithException(exportException)
+                            }
+                        })
+                        .build(),
+                )
+                continuation.invokeOnCancellation {
+                    Handler(Looper.getMainLooper()).post { transformer.cancel() }
+                }
+                try {
+                    transformer.start(composition, unused)
+                } catch (error: Exception) {
+                    if (continuation.isActive) continuation.resumeWithException(error)
+                }
             }
         }
-        return collector.finish()
     }
 
     private class Collector(links: List<VisualLink>, durationUs: Long, spectrum: Boolean) {

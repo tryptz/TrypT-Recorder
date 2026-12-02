@@ -9,6 +9,7 @@
         <exclude domain="file" path="capture-sessions/" />
         <exclude domain="file" path="bundles/" />
         <exclude domain="file" path="recorder-music/" />
+        <exclude domain="file" path="whisper-models/" />
         <exclude domain="file" path="export-queue.json" />
         <exclude domain="file" path="last-crash.txt" />
         <exclude domain="sharedpref" path="crash_log.xml" />
@@ -17,6 +18,7 @@
         <exclude domain="file" path="capture-sessions/" />
         <exclude domain="file" path="bundles/" />
         <exclude domain="file" path="recorder-music/" />
+        <exclude domain="file" path="whisper-models/" />
         <exclude domain="file" path="export-queue.json" />
         <exclude domain="file" path="last-crash.txt" />
         <exclude domain="sharedpref" path="crash_log.xml" />
