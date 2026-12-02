@@ -68,7 +68,9 @@ All four are the gate for any change. Decisions live in pure Kotlin
 `History`, `ExportPlanner`, `FrameRetimer`, `PublishGate`, `MixerSnapshot`,
 `VideoCodec`, `VideoCodecPicker`, `KeyedOnce`,
 `CubeLut`, `CoverTracking`, `CropBox`, `Grain`, `FrameSampler`, `YuvFrame`,
-`GifPalette`, `GifEncoder`, `Spectrum`, `Visualizers`, `Comets`) precisely so the tests
+`GifPalette`, `GifEncoder`, `Spectrum`, `Visualizers`, `Comets`, `Lyrics`,
+`LyricSyncSession`, `LyricFormats`, `LyricsPlanner`, `LyricsTiming`,
+`LyricsLayout`) precisely so the tests
 can hold them; when you change one of those rules, change its test, and never
 loosen a test to make it pass.
 

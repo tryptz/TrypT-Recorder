@@ -9,7 +9,7 @@ repository; this repository is its standalone home.
 ## Build and test
 
 ```
-./gradlew :recorder:testDebugUnitTest    # 349 JVM tests, no device
+./gradlew :recorder:testDebugUnitTest    # 409 JVM tests, no device
 ./gradlew :recorder:lintDebug            # clean: 0 errors, 0 warnings
 ./gradlew :recorder:assembleDebug        # signed with the committed recorder/debug.keystore
 ./gradlew :recorder:assembleRelease      # R8-minified, ~7.3 MB
@@ -120,6 +120,21 @@ the rate while moving (`FrameTiming`) beside the file's average.
   on the preview and pinch to resize; sensitivity, smoothing and frequency
   range; the picture's bounce and shake on the beat, dream glow and
   vignette; particles and comets.
+- **Lyrics** (*Text → Lyrics*): a song's lyrics on the video, with an
+  editor made for a phone in place of the timeline, the picture above it.
+  Reads LRC (with several stamps on a line, `[offset:]`, tags, break
+  stamps and enhanced word stamps), SRT, WebVTT (with karaoke stamps),
+  TTML (Apple Music's too), ASS/SSA (with `\k` karaoke), Vizzy's JSON and
+  plain text, in UTF-8, UTF-16 or Windows-1252; writes LRC, enhanced LRC,
+  SRT, WebVTT, JSON and text. *Lines*: tap a line to play from it; edit
+  its words; set its start or end from the playhead; nudge either by a
+  tenth of a second; split at the cursor, join, add, delete; shift every
+  line, retime for a sped-up (nightcore) edit, close gaps. *Sync*: tap the
+  pad as each line starts, or hold it while a line is sung, with undo,
+  breaks and a reaction allowance. *Style*: position, size, bold, italic,
+  capitals, colour, karaoke (word by word, from the file's word times or
+  spread evenly), glow, shadow or box, an animation (fade, slide, pop,
+  typewriter) and the next line shown dimmed.
 - Music and other audio files on lanes. Assign clips to Dialogue, Device,
   Music or SFX, then open **Mixer** to set faders, pan, mute, solo and FX.
   Each role and Master has a reorderable chain with per-effect parameters,
@@ -167,6 +182,9 @@ recorder/src/main/java/tf/monochrome/recorder/
              export/ ExportPlanner (pure) → CompositionFactory (Media3),
                      Effects, ExportManager
                      Spectrum, Visualizers (pure) → MusicVisualizer (GL)
+                     LyricsPlanner / LyricsTiming / LyricsLayout (pure)
+                     → LyricsOverlay
+             model/  Lyrics (edits, LyricSyncSession), LyricFormats
                      gif/ FrameSampler, YuvFrame, GifPalette, GifEncoder
                           (pure) ← GifTranscoder (MediaCodec)
              ui/     EditorViewModel, EditorScreen, TimelineView, ToolPanels
@@ -184,7 +202,9 @@ The rule that keeps it testable without a phone: decisions live in pure Kotlin
 `Timeline`, `History`, `ExportPlanner`, `FrameRetimer`, `CropBox`, `Grain`,
 `ClipTiming`, `CubeLut`, `CoverTracking` / `FramePicker` / `LumaGrid`,
 `PublishGate`, `MixerSnapshot`, `KeyedOnce`, `rulerTicks`, `labelRoom`, for the
-visualizer `Spectrum` / `SpectrumReader`, `Visualizers` and `Comets`, and for GIFs
+visualizer `Spectrum` / `SpectrumReader`, `Visualizers` and `Comets`, for
+lyrics `Lyrics` (its edits and `LyricSyncSession`), `LyricFormats`,
+`LyricsPlanner`, `LyricsTiming` and `LyricsLayout`, and for GIFs
 `FrameSampler`, `YuvFrame`, `GifPalette`, `GifEncoder`), and the
 Android/Media3 layers only carry them out.
 
@@ -567,6 +587,50 @@ a phone, inside the editor rather than beside it.
   thumbnail comes from `ImageDecoder`, which does the same. It has no sound;
   with the mixer on, its place is routed as silence like a muted clip.
 
+### Lyrics
+
+- **Lyrics are their own kind of thing, not titles.** A title is text over a
+  stretch of time; a lyric has a song's line order, may have no time yet
+  (pasted, still to be synced), and may carry a time for every word. So
+  `Lyrics` sits beside the titles in the project, and Captions (SRT titles)
+  are left as they were.
+- **One overlay draws every line** (`LyricsOverlay`, a Media3
+  `TextOverlay`), the way the titles share overlays: Media3 lays text out
+  again only when it is handed a different one, so a line is built once for
+  each change in how it looks — a karaoke word lighting, a typewriter
+  letter appearing — and handed over as the same object until then. Fades,
+  slides and pops are overlay settings, free on every frame. Between lines
+  the last one is held unseen, because Media3 cannot lay out no text. A
+  second overlay draws the next line, dimmed, when asked.
+- **Long lines are broken to fit**, measured with the size and style Media3
+  lays them out in: as few lines as fit 90 % of the frame, as even as they
+  can be, breaking at spaces so every character keeps its place (karaoke
+  counts characters); what still does not fit is shrunk.
+- **Glow is a shadow with no offset, in an opaque colour**, so it fades with
+  its letters — a typewriter's hidden letters leave no glow. The text is
+  padded on every side so neither glow nor shadow is cut at its edge.
+- **It sits after the fade and before the titles**, so a lyric stays crisp
+  while the picture goes to black, and the visualizer's bounce never moves it.
+- **Reading files is forgiving, but a file with no lyrics is an error**, so
+  an import never quietly does nothing. LRC gives starts only: a line runs
+  until the next begins, an empty stamp ends one early (a break), and the
+  last runs four seconds. TTML is read by a small reader of its own, not an
+  XML parser, so nothing in a file is fetched or expanded whatever its
+  DOCTYPE says; its times nest as TTML says, except in Apple Music's files
+  (they declare Apple's namespace), which write every time as absolute. A
+  file's encoding is found from its byte-order mark, or tried as UTF-8 and
+  else read as Windows-1252, as old LRC files are.
+- **Syncing does not touch the project until playback pauses.** Writing
+  each tap would rebuild the player mid-song; the taps are kept in a
+  `LyricSyncSession` (with its own undo) and written when the song pauses or
+  the tab is left, and the preview leaves the lyrics out meanwhile, since it
+  would show the old times. Taps are timed from the player's own position,
+  not the 30-a-second playhead, and moved earlier by a reaction allowance
+  (0.1 s by default): a finger comes after the ear.
+- **Retiming for a nightcore edit divides every time by the speed**: lyrics
+  timed to a song at its own speed, on an edit played 1.25× faster, sing
+  every line sooner and quicker by that much.
+
 ### Editor audio routing
 
 The editor resamples decoded clips to 48 kHz. Each source carries its stereo
@@ -874,6 +938,18 @@ emulator, so none of it has run on a phone. Before a release, check at least:
       a title stays still while the picture bounces; the preview plays at
       once and the spectrum appears when the song has been measured; an HDR
       video under a visualizer.
+- [ ] Lyrics: import an LRC (with a [offset:] and a break stamp), an
+      enhanced LRC, an SRT, a VTT with karaoke stamps, an Apple Music TTML,
+      an ASS with \k karaoke, a Vizzy JSON and a UTF-16 file — each reads;
+      a video file picked by mistake is refused. Lines: tap a line while
+      playing — it plays from there; type, split at the cursor, join, nudge
+      — each one undo step; long lines wrap and stay inside the frame in
+      portrait and landscape. Sync: tap along a whole song without looking
+      at the screen (the haptic tick), undo a tap, a break, hold mode; pause —
+      the lyrics show at the new times. Style: every animation, karaoke
+      with and without word times, glow at full reach not cut off, the next
+      line under a two-line lyric; preview and export alike; export each
+      format and read it in another app.
 - [ ] TalkBack: the export sheet's stepped sliders (Resolution, Frame rate,
       Quality) read their value and move a step with a swipe up or down;
       a timeline clip reads its name and length and "double tap to select";

@@ -146,6 +146,8 @@ data class PlannedVisuals(
     val grain: PlannedGrain? = null,
     /** The music visualizer, or null for none; see [Visualizers]. */
     val visualizer: PlannedVisualizer? = null,
+    /** The song's lyrics, or null for none; see [LyricsPlanner]. */
+    val lyrics: PlannedLyrics? = null,
 )
 
 data class ExportPlan(
@@ -348,6 +350,7 @@ object ExportPlanner {
             totalUs = total,
             grain = Grain.plan(project.look),
             visualizer = Visualizers.plan(project.visualizer),
+            lyrics = LyricsPlanner.plan(project.lyrics, total, w, h),
             texts = project.texts.filter { settings.burnCaptions || !it.caption }.mapNotNull { t ->
                 val s = t.startUs.coerceIn(0, total)
                 val e = t.endUs.coerceIn(0, total)

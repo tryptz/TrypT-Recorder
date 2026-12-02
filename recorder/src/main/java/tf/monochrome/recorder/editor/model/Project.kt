@@ -242,4 +242,5 @@ data class Project(
     val frameRate: TimelineRate = TimelineRate.FPS_60,
     val musicLinks: List<VisualLink> = emptyList(),
     val visualizer: Visualizer = Visualizer(),
+    val lyrics: Lyrics = Lyrics(),
 )

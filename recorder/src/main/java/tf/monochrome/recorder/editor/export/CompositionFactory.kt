@@ -408,6 +408,11 @@ object CompositionFactory {
         v.visualizer?.let { add(MusicVisualizer(it, music?.spectrum)) }
         v.grain?.let { add(FilmGrain(it)) }
         if (v.fadeInUs > 0 || v.fadeOutUs > 0) add(FadeToBlack(v.fadeInUs, v.fadeOutUs, v.totalUs))
+        // Over the fade, as titles are, so a lyric stays crisp while the picture goes to black; under the titles.
+        v.lyrics?.let { lyrics ->
+            val overlays = LyricsOverlay.forRange(lyrics, fromUs, toUs)
+            if (overlays.isNotEmpty()) add(OverlayEffect(overlays))
+        }
         // One overlay per set of titles that never share a moment, and only
         // the titles that can show in this stretch; no more than Media3
         // takes in one effect, the rest in another drawn over it.

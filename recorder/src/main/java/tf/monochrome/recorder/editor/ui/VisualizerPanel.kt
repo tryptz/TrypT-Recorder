@@ -54,8 +54,8 @@ import tf.monochrome.recorder.editor.model.VisualizerPreset
 import tf.monochrome.recorder.editor.model.movedBy
 import tf.monochrome.recorder.editor.model.scaledBy
 
-/** Colours offered for the spectrum, particles and comets: white and soft pastels that sit on anime art. */
-private val SWATCHES = listOf(
+/** Colours offered for the visualizer and the lyrics: white and soft pastels that sit on anime art. */
+internal val COLOUR_SWATCHES = listOf(
     0xFFFFFFFF to R.string.vis_colour_white,
     0xFFFFB7D5 to R.string.vis_colour_sakura,
     0xFFC9B6FF to R.string.vis_colour_lavender,
@@ -121,7 +121,7 @@ fun VisualizerPanel(vm: EditorViewModel, project: Project) {
     VisSlider(stringResource(R.string.vis_fringe), v.fringe, pct(v.fringe), vm::commit) { x -> live { it.copy(fringe = x) } }
     Text(stringResource(R.string.vis_colour), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SWATCHES.forEach { (argb, name) ->
+        COLOUR_SWATCHES.forEach { (argb, name) ->
             val chosen = v.color == argb
             val label = stringResource(name)
             Box(

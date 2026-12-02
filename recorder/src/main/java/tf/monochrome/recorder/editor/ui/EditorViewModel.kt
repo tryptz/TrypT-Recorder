@@ -39,6 +39,8 @@ import tf.monochrome.recorder.RecorderApp
 import tf.monochrome.recorder.editor.export.CompositionFactory
 import tf.monochrome.recorder.editor.export.MusicLinkAnalysis
 import tf.monochrome.recorder.editor.export.MusicLinkTimeline
+import tf.monochrome.recorder.editor.model.LyricFormat
+import tf.monochrome.recorder.editor.model.LyricFormats
 import tf.monochrome.recorder.editor.model.VisualLink
 import tf.monochrome.recorder.editor.export.RecorderAudioMixerFactory
 import tf.monochrome.recorder.editor.export.ExportManager
@@ -340,6 +342,68 @@ class EditorViewModel(app: Application, private val projectId: String) : Android
         }
     }
 
+    private suspend fun readBytes(uri: Uri, limit: Int): ByteArray = withContext(Dispatchers.IO) {
+        val resolver = getApplication<Application>().contentResolver
+        requireNotNull(resolver.openInputStream(uri)).use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n == -1) break
+                require(out.size() + n <= limit)
+                out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        }
+    }
+
+    /**
+     * Reads a lyrics file of any of the formats [LyricFormats] knows, by its
+     * name or its contents, in whatever encoding it came. With [replace] the
+     * lines and tags take the place of those there (the look is kept); else
+     * the lines are added after them.
+     */
+    suspend fun importLyrics(uri: Uri, replace: Boolean) {
+        val context = getApplication<Application>()
+        try {
+            val bytes = readBytes(uri, LyricFormats.MAX_BYTES)
+            val name = withContext(Dispatchers.IO) { MediaProbe.displayName(context, uri) }
+            val (read, format) = withContext(Dispatchers.Default) {
+                val text = LyricFormats.decode(bytes)
+                LyricFormats.read(text, name) to LyricFormats.detect(name, text)
+            }
+            edit { p ->
+                val l = p.lyrics
+                p.copy(lyrics = if (replace || l.lines.isEmpty()) {
+                    read.copy(style = l.style, visible = l.visible)
+                } else {
+                    l.copy(lines = l.lines + read.lines)
+                })
+            }
+            message.value = context.resources.getQuantityString(R.plurals.lyrics_imported, read.lines.size, read.lines.size, lyricFormatName(context, format))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            message.value = context.getString(R.string.lyrics_import_error)
+        }
+    }
+
+    suspend fun exportLyrics(uri: Uri, format: LyricFormat) {
+        val draft = project ?: return
+        val context = getApplication<Application>()
+        try {
+            val text = withContext(Dispatchers.Default) { LyricFormats.write(draft.lyrics, format) }
+            withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            }
+            message.value = context.getString(R.string.lyrics_saved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            message.value = context.getString(R.string.lyrics_export_error)
+        }
+    }
+
     suspend fun importLut(clipId: String, uri: Uri) {
         val context = getApplication<Application>()
         try {
@@ -610,6 +674,19 @@ class EditorViewModel(app: Application, private val projectId: String) : Android
         schedulePreview(immediate = true)
     }
 
+    private var lyricsHidden = false
+
+    /**
+     * Leaves the lyrics out of the preview while they are being synced: the
+     * taps are kept aside until playback pauses (see LyricsEditor), and the
+     * old times would show meanwhile.
+     */
+    fun setLyricsHidden(on: Boolean) {
+        if (lyricsHidden == on) return
+        lyricsHidden = on
+        schedulePreview(immediate = true)
+    }
+
     fun setGrainSolo(on: Boolean) {
         if (_grainSolo.value == on) return
         _grainSolo.value = on
@@ -669,7 +746,7 @@ class EditorViewModel(app: Application, private val projectId: String) : Android
         val result = ExportPlanner.plan(p, PREVIEW_SETTINGS, retainMutedInputs = true)
         val plan = (result as? PlanResult.Ok)?.plan?.let { pl ->
             if (!_grainSolo.value) pl else pl.copy(visuals = pl.visuals?.let { v -> v.copy(grain = v.grain?.copy(solo = true)) })
-        }
+        }?.let { pl -> if (!lyricsHidden) pl else pl.copy(visuals = pl.visuals?.copy(lyrics = null)) }
         plan?.visuals?.let { _aspect.value = it.width.toFloat() / it.height }
         plan?.visuals?.let { v ->
             val size = Size(v.width, v.height)
@@ -755,6 +832,14 @@ class EditorViewModel(app: Application, private val projectId: String) : Android
             p.play()
         }.onFailure { Log.w(TAG, "play", it) }
     }
+
+    /**
+     * Where playback is now, to the millisecond: the player's own position,
+     * where [playheadUs] is only updated 30 times a second. For timing a tap
+     * to the song; called on the main thread, as the player is.
+     */
+    fun playbackTimeUs(): Long =
+        player?.let { p -> runCatching { p.currentPosition * 1000 }.getOrNull() } ?: _playheadUs.value
 
     /** The user moved the playhead (scrubbing the timeline). */
     fun scrubTo(timeUs: Long) {

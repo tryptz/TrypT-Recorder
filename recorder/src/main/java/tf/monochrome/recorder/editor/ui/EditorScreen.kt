@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.Grain
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -107,6 +108,7 @@ import tf.monochrome.recorder.editor.export.PlanResult
 import tf.monochrome.recorder.editor.model.AudioKind
 import tf.monochrome.recorder.editor.model.CropBox
 import tf.monochrome.recorder.editor.model.CropRect
+import tf.monochrome.recorder.editor.model.LyricFormat
 import tf.monochrome.recorder.editor.model.MediaRef
 import tf.monochrome.recorder.editor.model.Project
 import tf.monochrome.recorder.editor.model.VideoClip
@@ -192,6 +194,15 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
     }
     val captionWriter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
         if (uri != null) scope.launch { vm.exportCaptions(uri) }
+    }
+    // Lyrics files come with all sorts of types (LRC has none of its own), so any file can be picked.
+    var lyricsReplace by remember { mutableStateOf(true) }
+    var lyricsFormat by remember { mutableStateOf(LyricFormat.LRC) }
+    val lyricsPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { vm.importLyrics(uri, lyricsReplace) }
+    }
+    val lyricsWriter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) scope.launch { vm.exportLyrics(uri, lyricsFormat) }
     }
 
     val clipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -431,52 +442,74 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
                 )
             }
 
-            val laneCount = remember(project.audio) { assignLanes(project.audio).size }
-            val overlayCount = remember(project.overlays) { project.overlays.map { it.layer }.distinct().size }
-            val timelineHeight = 18 + 4 + 56 + (if (project.texts.isNotEmpty()) 30 else 0) + (laneCount + overlayCount) * 42 + 8
-            val snapToleranceUs = (8_000_000 / zoom).toLong().coerceAtMost(250_000)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(timelineHeight.coerceAtMost(260).dp),
-            ) {
-                Timeline(
-                    clips = project.clips,
-                    audio = project.audio,
-                    texts = project.texts,
-                    overlays = project.overlays,
-                    markers = project.markers,
-                    playheadUs = playhead,
-                    selection = selection,
-                    pixelsPerSecond = zoom.dp,
-                    onScrub = vm::scrubTo,
-                    onSelect = { vm.selection.value = it },
-                    onDragOverlay = { id, start -> vm.preview { it.moveOverlay(id, it.snapToMarker(start, snapToleranceUs)) } },
-                    onDragAudio = { id, start -> vm.preview { it.moveAudio(id, it.snapToMarker(start, snapToleranceUs)) } },
-                    onDragText = { id, start ->
-                        vm.preview { p -> val snapped = p.snapToMarker(start, snapToleranceUs)
-                            p.updateText(id) { t -> t.copy(startUs = snapped, endUs = snapped + (t.endUs - t.startUs)) } }
-                    },
-                    onDragEnd = vm::commit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Row(
+            // The lyrics editor takes the timeline's place: it has its own list of lines.
+            if (tool != Tool.LYRICS) {
+                val laneCount = remember(project.audio) { assignLanes(project.audio).size }
+                val overlayCount = remember(project.overlays) { project.overlays.map { it.layer }.distinct().size }
+                val timelineHeight = 18 + 4 + 56 + (if (project.texts.isNotEmpty()) 30 else 0) + (laneCount + overlayCount) * 42 + 8
+                val snapToleranceUs = (8_000_000 / zoom).toLong().coerceAtMost(250_000)
+                Box(
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)),
+                        .fillMaxWidth()
+                        .height(timelineHeight.coerceAtMost(260).dp),
                 ) {
-                    IconButton(onClick = { zoom = (zoom / 1.6f).coerceAtLeast(6f) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.ZoomOut, stringResource(R.string.action_zoom_out), modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = { zoom = (zoom * 1.6f).coerceAtMost(480f) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.ZoomIn, stringResource(R.string.action_zoom_in), modifier = Modifier.size(18.dp))
+                    Timeline(
+                        clips = project.clips,
+                        audio = project.audio,
+                        texts = project.texts,
+                        overlays = project.overlays,
+                        markers = project.markers,
+                        playheadUs = playhead,
+                        selection = selection,
+                        pixelsPerSecond = zoom.dp,
+                        onScrub = vm::scrubTo,
+                        onSelect = { vm.selection.value = it },
+                        onDragOverlay = { id, start -> vm.preview { it.moveOverlay(id, it.snapToMarker(start, snapToleranceUs)) } },
+                        onDragAudio = { id, start -> vm.preview { it.moveAudio(id, it.snapToMarker(start, snapToleranceUs)) } },
+                        onDragText = { id, start ->
+                            vm.preview { p -> val snapped = p.snapToMarker(start, snapToleranceUs)
+                                p.updateText(id) { t -> t.copy(startUs = snapped, endUs = snapped + (t.endUs - t.startUs)) } }
+                        },
+                        onDragEnd = vm::commit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Row(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)),
+                    ) {
+                        IconButton(onClick = { zoom = (zoom / 1.6f).coerceAtLeast(6f) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.ZoomOut, stringResource(R.string.action_zoom_out), modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { zoom = (zoom * 1.6f).coerceAtMost(480f) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.ZoomIn, stringResource(R.string.action_zoom_in), modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
+            } else {
+                LyricsWorkspace(
+                    vm = vm,
+                    project = project,
+                    playing = playing,
+                    onImport = { replace ->
+                        lyricsReplace = replace
+                        lyricsPicker.launch(arrayOf("*/*"))
+                    },
+                    onExport = { format ->
+                        lyricsFormat = format
+                        lyricsWriter.launch(project.name.replace('/', '_') + "." + format.extension)
+                    },
+                    onDone = {
+                        vm.commit()
+                        tool = Tool.NONE
+                    },
+                    modifier = Modifier.weight(1.3f),
+                )
             }
 
-            if (tool != Tool.NONE && tool != Tool.MIXER) {
+            if (tool != Tool.NONE && tool != Tool.MIXER && tool != Tool.LYRICS) {
                 ToolSheet(title = stringResource(toolTitle(tool)), onDone = {
                     vm.commit()
                     tool = Tool.NONE
@@ -627,6 +660,7 @@ private fun actionsFor(
             EditorAction(Icons.Filled.Tune, stringResource(R.string.pro_mixer), project.clips.isNotEmpty()) { openTool(Tool.MIXER) },
         )
         DockTab.TEXT -> listOf(
+            EditorAction(Icons.Filled.Lyrics, stringResource(R.string.tool_lyrics), project.clips.isNotEmpty()) { openTool(Tool.LYRICS) },
             EditorAction(Icons.Filled.Title, stringResource(R.string.action_add_text), project.clips.isNotEmpty()) { vm.addText(addTextLabel); openTool(Tool.TEXT) },
             EditorAction(Icons.Filled.Subtitles, stringResource(R.string.pro_captions), project.clips.isNotEmpty()) { openTool(Tool.CAPTIONS) },
         )
@@ -832,6 +866,7 @@ private fun ToolContent(
         Tool.ADJUST -> AdjustPanel(vm, project)
         Tool.GRAIN -> GrainPanel(vm, project)
         Tool.VISUALIZER -> VisualizerPanel(vm, project)
+        Tool.LYRICS -> Unit // In the timeline's place, not in a sheet: see LyricsWorkspace.
         Tool.VIDEO_FADES -> VideoFadesPanel(vm, project)
         Tool.EXPORT -> ExportPanel(
             exportSettings, onExportSettings, pendingExports, bundleBusy, saveBundle, resumeExport, discardExport, onExport,
@@ -866,6 +901,7 @@ private fun toolTitle(t: Tool) = when (t) {
     Tool.ADJUST -> R.string.tool_adjust
     Tool.GRAIN -> R.string.tool_grain
     Tool.VISUALIZER -> R.string.tool_visualizer
+    Tool.LYRICS -> R.string.tool_lyrics
     Tool.VIDEO_FADES -> R.string.tool_fades
     Tool.MOTION -> R.string.editor_motion
     Tool.CLIP_GRADE -> R.string.editor_clip_grade

@@ -76,7 +76,7 @@ import kotlin.math.roundToInt
 
 /** The panel a tool opens below the timeline. */
 enum class Tool {
-    NONE, PRECISION, ANGLES, MIXER, CAPTIONS, TRIM, SPEED, VOLUME, AUDIO_FADES, AUDIO_POSITION, TEXT, CROP, CANVAS, FILTERS, ADJUST, GRAIN, VISUALIZER, VIDEO_FADES, MOTION, CLIP_GRADE, COVER, OVERLAY, MARKERS, EXPORT;
+    NONE, PRECISION, ANGLES, MIXER, CAPTIONS, TRIM, SPEED, VOLUME, AUDIO_FADES, AUDIO_POSITION, TEXT, CROP, CANVAS, FILTERS, ADJUST, GRAIN, VISUALIZER, LYRICS, VIDEO_FADES, MOTION, CLIP_GRADE, COVER, OVERLAY, MARKERS, EXPORT;
 
     /** Whether this tool still makes sense for [selection]. */
     fun fits(selection: Selection): Boolean = when (this) {
