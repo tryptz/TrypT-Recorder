@@ -96,15 +96,42 @@ class ColorMatrix(private val matrix: FloatArray) : RgbMatrix {
 }
 
 /**
- * A title shown between two timeline times. Outside them it is drawn fully
+ * The titles of one overlay: ones that never share a moment, in time order
+ * ([ExportPlanner.textSlots]). It shows whichever is due between its two
+ * timeline times and holds the last one, fully transparent, until the next —
  * transparent rather than swapped for empty text, which Media3's text overlay
  * cannot lay out.
+ *
+ * Media3 asks for the text on every frame and lays it out again only when it
+ * is a different one, so a run of captions costs one overlay and a layout per
+ * caption. An overlay per title was a texture read and a blend per pixel, on
+ * every frame, for every title in the project whether showing or not — and
+ * Media3 takes no more than 15 in one effect, so a project with more could
+ * not be played or exported at all.
  */
-class TimedText(private val spec: PlannedText) : TextOverlay() {
-    private val text: SpannableString = run {
+class TimedTexts(specs: List<PlannedText>) : TextOverlay() {
+    init {
+        require(specs.isNotEmpty())
+    }
+
+    private val starts = LongArray(specs.size) { specs[it].startUs }
+    private val ends = LongArray(specs.size) { specs[it].endUs }
+    private val texts = Array(specs.size) { styled(specs[it]) }
+    private val visible = Array(specs.size) { settings(specs[it], alpha = 1f) }
+    private val hidden = Array(specs.size) { settings(specs[it], alpha = 0f) }
+
+    override fun getText(presentationTimeUs: Long): SpannableString =
+        texts[ExportPlanner.slotIndexAt(starts, presentationTimeUs)]
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        val i = ExportPlanner.slotIndexAt(starts, presentationTimeUs)
+        return if (presentationTimeUs >= starts[i] && presentationTimeUs < ends[i]) visible[i] else hidden[i]
+    }
+
+    private fun styled(spec: PlannedText): SpannableString {
         // Spaces pad the background box so the text is not flush to its edge.
         val body = if (spec.background) " ${spec.text} " else spec.text
-        SpannableString(body).apply {
+        return SpannableString(body).apply {
             setSpan(ForegroundColorSpan(spec.color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (spec.background) {
                 setSpan(BackgroundColorSpan(Color.argb(150, 0, 0, 0)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -112,15 +139,7 @@ class TimedText(private val spec: PlannedText) : TextOverlay() {
         }
     }
 
-    private val visible = settings(alpha = 1f)
-    private val hidden = settings(alpha = 0f)
-
-    override fun getText(presentationTimeUs: Long): SpannableString = text
-
-    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
-        if (presentationTimeUs >= spec.startUs && presentationTimeUs < spec.endUs) visible else hidden
-
-    private fun settings(alpha: Float): StaticOverlaySettings {
+    private fun settings(spec: PlannedText, alpha: Float): StaticOverlaySettings {
         // Anchors are in normalised device coordinates: y = 1 is the top edge.
         val (frameY, overlayY) = when (spec.position) {
             TextPosition.TOP -> 0.88f to 1f

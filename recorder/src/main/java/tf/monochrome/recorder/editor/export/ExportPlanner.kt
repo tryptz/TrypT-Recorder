@@ -444,6 +444,60 @@ object ExportPlanner {
     private fun even(v: Float): Int = max(2, (v.roundToInt() / 2) * 2)
 
     /**
+     * [texts] sorted into overlays. Each inner list is titles that never
+     * share a moment, in time order: one overlay draws them all, showing
+     * whichever is due ([slotIndexAt]), so a run of captions is one overlay
+     * and not one each. Titles that do share a moment are in different lists
+     * and keep their order: one listed later is in a later list, and is
+     * still drawn over the earlier.
+     *
+     * Only titles that can show between [fromUs] and [toUs] are taken, so a
+     * clip carries the titles over it rather than every title in the project
+     * — and none at all, and no overlay pass, where it has none.
+     */
+    fun textSlots(texts: List<PlannedText>, fromUs: Long = Long.MIN_VALUE, toUs: Long = Long.MAX_VALUE): List<List<PlannedText>> {
+        val shown = texts.filter { it.startUs < toUs && it.endUs > fromUs }
+        val slots = mutableListOf<MutableList<PlannedText>>()
+        val slotOf = IntArray(shown.size)
+        for (i in shown.indices) {
+            val title = shown[i]
+            // One above every earlier-listed title it shares a moment with.
+            // Nothing already there can meet it: that would be such a title.
+            var slot = 0
+            for (j in 0 until i) if (meet(shown[j], title)) slot = max(slot, slotOf[j] + 1)
+            if (slot == slots.size) slots += mutableListOf<PlannedText>()
+            slots[slot] += title
+            slotOf[i] = slot
+        }
+        return slots.map { slot -> slot.sortedBy { it.startUs } }
+    }
+
+    /** On screen at a same moment; a title that ends as another begins is not. */
+    private fun meet(a: PlannedText, b: PlannedText) = a.startUs < b.endUs && b.startUs < a.endUs
+
+    /**
+     * Which of one overlay's titles to hold at [timeUs], given their start
+     * times in order: the last that has begun, or the first while none has.
+     * Between two titles that is the one just over, kept unseen until the
+     * next begins.
+     */
+    fun slotIndexAt(starts: LongArray, timeUs: Long): Int {
+        var low = 0
+        var high = starts.size - 1
+        var found = 0
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (starts[mid] <= timeUs) {
+                found = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return found
+    }
+
+    /**
      * Frames per second the export will carry when no frame rate is chosen:
      * Transformer keeps every source frame, so it is the fastest clip's rate
      * times its speed (a 165 fps clip at 2× arrives at 330, held here to

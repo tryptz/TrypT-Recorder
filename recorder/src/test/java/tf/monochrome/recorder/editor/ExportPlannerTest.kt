@@ -15,11 +15,13 @@ import tf.monochrome.recorder.editor.export.GifFrameRate
 import tf.monochrome.recorder.editor.export.GifSize
 import tf.monochrome.recorder.editor.export.PlanResult
 import tf.monochrome.recorder.editor.export.PlannedFrameRate
+import tf.monochrome.recorder.editor.export.PlannedText
 import tf.monochrome.recorder.editor.export.Segment
 import tf.monochrome.recorder.editor.model.AspectPreset
 import tf.monochrome.recorder.editor.model.CanvasSettings
 import tf.monochrome.recorder.editor.model.CropInsets
 import tf.monochrome.recorder.editor.model.Project
+import tf.monochrome.recorder.editor.model.TextPosition
 import tf.monochrome.recorder.editor.model.TimelineRate
 import tf.monochrome.recorder.editor.model.VideoLook
 import tf.monochrome.recorder.editor.model.addAudio
@@ -302,6 +304,79 @@ class ExportPlannerTest {
         val av1 = ExportSettings(videoCodec = VideoCodec.AV1)
         val json = ProjectStore.JSON.encodeToString(ExportSettings.serializer(), av1)
         assertEquals(av1, ProjectStore.JSON.decodeFromString(ExportSettings.serializer(), json))
+    }
+
+    private fun title(name: String, from: Long, to: Long) =
+        PlannedText(name, from * SEC, to * SEC, TextPosition.BOTTOM, 1f, 0xFFFFFF, background = false)
+
+    private fun names(slots: List<List<PlannedText>>) = slots.map { slot -> slot.map { it.text } }
+
+    @Test
+    fun `captions one after another share a single overlay, in time order`() {
+        // Listed out of order, and each ending as the next begins.
+        val captions = listOf(title("c", 4, 6), title("a", 0, 2), title("b", 2, 4), title("d", 9, 10))
+        assertEquals(listOf(listOf("a", "b", "c", "d")), names(ExportPlanner.textSlots(captions)))
+        // However many: Media3 takes 15 overlays, a subtitle file has hundreds of lines.
+        val many = List(400) { title("line $it", it * 2L, it * 2L + 2) }
+        assertEquals(1, ExportPlanner.textSlots(many).size)
+        assertEquals(emptyList<List<PlannedText>>(), ExportPlanner.textSlots(emptyList()))
+    }
+
+    @Test
+    fun `titles on screen together get an overlay each, the later-listed drawn over the earlier`() {
+        val under = title("under", 0, 10)
+        val over = title("over", 5, 15)
+        assertEquals(listOf(listOf("under"), listOf("over")), names(ExportPlanner.textSlots(listOf(under, over))))
+        // The order is the list's, not time's: listed first is drawn first.
+        assertEquals(listOf(listOf("over"), listOf("under")), names(ExportPlanner.textSlots(listOf(over, under))))
+        // A long title under a run of captions: the captions still share one overlay, above it.
+        val mixed = listOf(title("banner", 0, 20), title("a", 0, 5), title("b", 5, 10), title("c", 12, 18))
+        assertEquals(listOf(listOf("banner"), listOf("a", "b", "c")), names(ExportPlanner.textSlots(mixed)))
+        // One listed after two that overlap goes above both, though the lower overlay is free by then.
+        val stacked = listOf(title("a", 0, 10), title("b", 5, 12), title("c", 11, 14))
+        assertEquals(listOf(listOf("a"), listOf("b"), listOf("c")), names(ExportPlanner.textSlots(stacked)))
+        // And no overlay ever holds two titles that share a moment.
+        val random = java.util.Random(4)
+        val crowd = List(120) { i -> val from = random.nextInt(60).toLong(); title("t$i", from, from + 1 + random.nextInt(8)) }
+        val slots = ExportPlanner.textSlots(crowd)
+        assertEquals(crowd.size, slots.sumOf { it.size })
+        for (slot in slots) slot.zipWithNext { a, b -> assertTrue(a.endUs <= b.startUs) }
+        for (i in crowd.indices) for (j in 0 until i) {
+            if (crowd[j].startUs < crowd[i].endUs && crowd[i].startUs < crowd[j].endUs) {
+                assertTrue(slots.indexOfFirst { crowd[j] in it } < slots.indexOfFirst { crowd[i] in it })
+            }
+        }
+    }
+
+    @Test
+    fun `a clip is given only the titles that can show over it`() {
+        val titles = listOf(title("intro", 0, 3), title("middle", 10, 12), title("end", 28, 30))
+        assertEquals(listOf(listOf("middle")), names(ExportPlanner.textSlots(titles, fromUs = 8 * SEC, toUs = 20 * SEC)))
+        // Still over it by a moment at either end; gone when it only touches.
+        assertEquals(listOf(listOf("intro", "middle")), names(ExportPlanner.textSlots(titles, fromUs = 3 * SEC - 1, toUs = 10 * SEC + 1)))
+        assertEquals(emptyList<List<String>>(), names(ExportPlanner.textSlots(titles, fromUs = 3 * SEC, toUs = 10 * SEC)))
+        assertEquals(emptyList<List<String>>(), names(ExportPlanner.textSlots(titles, fromUs = 13 * SEC, toUs = 27 * SEC)))
+    }
+
+    @Test
+    fun `an overlay holds the title that last began, and the first until one has`() {
+        val starts = longArrayOf(2 * SEC, 6 * SEC, 6 * SEC + 1, 20 * SEC)
+        assertEquals(0, ExportPlanner.slotIndexAt(starts, 0))
+        assertEquals(0, ExportPlanner.slotIndexAt(starts, 2 * SEC))
+        assertEquals(0, ExportPlanner.slotIndexAt(starts, 6 * SEC - 1))
+        assertEquals(1, ExportPlanner.slotIndexAt(starts, 6 * SEC))
+        assertEquals(2, ExportPlanner.slotIndexAt(starts, 6 * SEC + 1))
+        assertEquals(2, ExportPlanner.slotIndexAt(starts, 19 * SEC))
+        assertEquals(3, ExportPlanner.slotIndexAt(starts, 20 * SEC))
+        assertEquals(3, ExportPlanner.slotIndexAt(starts, Long.MAX_VALUE))
+        assertEquals(0, ExportPlanner.slotIndexAt(longArrayOf(5 * SEC), -1))
+        // Against the plain rule, for every length.
+        val random = java.util.Random(9)
+        repeat(200) {
+            val sorted = LongArray(1 + random.nextInt(12)) { random.nextInt(50).toLong() }.also { it.sort() }
+            val at = random.nextInt(60).toLong() - 5
+            assertEquals(sorted.indexOfLast { it <= at }.coerceAtLeast(0), ExportPlanner.slotIndexAt(sorted, at))
+        }
     }
 
     @Test

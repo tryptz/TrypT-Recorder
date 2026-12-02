@@ -66,7 +66,7 @@ All four are the gate for any change. Decisions live in pure Kotlin
 `SessionKeys`, `ButtonVisibility`, `StorageGuard`, `CleanupRules`,
 `BundleValidation`, `FrameTiming`, `MediaDetails`, `Timeline`, `ClipTiming`,
 `History`, `ExportPlanner`, `FrameRetimer`, `PublishGate`, `MixerSnapshot`,
-`VideoCodec`, `VideoCodecPicker`,
+`VideoCodec`, `VideoCodecPicker`, `KeyedOnce`,
 `CubeLut`, `CoverTracking`, `CropBox`, `Grain`, `FrameSampler`, `YuvFrame`,
 `GifPalette`, `GifEncoder`) precisely so the tests
 can hold them; when you change one of those rules, change its test, and never

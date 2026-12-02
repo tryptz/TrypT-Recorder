@@ -9,7 +9,7 @@ repository; this repository is its standalone home.
 ## Build and test
 
 ```
-./gradlew :recorder:testDebugUnitTest    # 296 JVM tests, no device
+./gradlew :recorder:testDebugUnitTest    # 308 JVM tests, no device
 ./gradlew :recorder:lintDebug            # clean: 0 errors, 0 warnings
 ./gradlew :recorder:assembleDebug        # signed with the committed recorder/debug.keystore
 ./gradlew :recorder:assembleRelease      # R8-minified, ~7.3 MB
@@ -76,7 +76,8 @@ The signer's SHA-256 must start `80:11:86:31`.
   Share. A recording stops and saves itself when free storage falls below
   200 MB ("Storage almost full"), and does not start below that.
 
-**File details** — read back from the file itself, not from the settings:
+**File details** — read back from the file itself, not from the settings
+(once per file: see `KeyedOnce` below):
 container, duration, size and overall bitrate; video codec with its profile
 and level (H.264, H.265 and AV1), resolution, frame rate, video bitrate and
 frame count; audio codec
@@ -165,7 +166,7 @@ The rule that keeps it testable without a phone: decisions live in pure Kotlin
 `ButtonVisibility`, `StorageGuard`, `CleanupRules`, `BundleValidation`,
 `Timeline`, `History`, `ExportPlanner`, `FrameRetimer`, `CropBox`, `Grain`,
 `ClipTiming`, `CubeLut`, `CoverTracking` / `FramePicker` / `LumaGrid`,
-`PublishGate`, `MixerSnapshot`, `rulerTicks`, `labelRoom`, and for GIFs
+`PublishGate`, `MixerSnapshot`, `KeyedOnce`, `rulerTicks`, `labelRoom`, and for GIFs
 `FrameSampler`, `YuvFrame`, `GifPalette`, `GifEncoder`), and the
 Android/Media3 layers only carry them out.
 
@@ -354,6 +355,23 @@ Android/Media3 layers only carry them out.
   from its composition time: fresh every frame, identical in preview and
   export. The shader source was run on Mesa (llvmpipe) to check its strength,
   midtone response, evenness and frame-to-frame independence.
+- **Titles share overlays.** Media3 draws every overlay of an effect on
+  every frame — a texture read and a blend per pixel each, showing or not —
+  and refuses more than 15 in one effect (`OverlayShaderProgram`,
+  `MAX_OVERLAY_SAMPLERS`, checked in the 1.10.1 sources). With an overlay
+  per title, a subtitle file of sixteen lines runs into that check and can
+  be neither played nor exported (read from the sources; not reproduced on
+  a phone). Titles that never share a moment now share one overlay
+  (`ExportPlanner.textSlots`, pure): `TimedTexts` hands Media3 whichever is
+  due, and Media3 lays a text out again only when it is a different one, so
+  a run of captions is one overlay and a layout per caption. Titles that do
+  share a moment get an overlay each and keep their order — listed later,
+  drawn over. More than 15 at once go into a second effect drawn over the
+  first. Between two titles the overlay holds the one just over, fully
+  transparent: never empty text, which Media3 cannot lay out. And a clip
+  carries only the titles that can show over it (its stretch of the
+  timeline and a second either side), so a clip with none has no overlay
+  pass at all. Not seen on a phone.
 - **Time-based effects** (fades, titles) use composition time. Both
   `CompositionPlayer` and `Transformer` hand per-item effects composition-time
   timestamps (checked in the 1.10.1 sources: `VideoEncoderGraphInput` adds each
@@ -438,6 +456,17 @@ Android/Media3 layers only carry them out.
   an 8×8 Bayer dither. Ordered rather than error diffusion because its
   pattern depends only on the pixel's position: an unchanged area comes out
   the same every frame, so it neither shimmers nor costs bytes.
+- **A GIF pixel that came in unchanged is not looked up again.** A pixel's
+  palette colour depends only on its own colour and position, so one that
+  is the same as in the frame before comes out as what is already shown:
+  the encoder keeps the last frame as it came in and leaves such a pixel
+  transparent without the palette. On a screen recording that is most
+  pixels: 40 % less encoding time on a test scene, the file byte for byte
+  the same. Where every pixel changes on every frame (heavy grain) it is
+  about 7 % more. The YUV conversion works out a chroma sample's part once
+  for the two pixels that share it and steps its output index instead of
+  working it out per pixel: 11–17 % less, the same pixels. Both measured on
+  a JVM, not a phone, and held to the plain pixel-by-pixel rule by tests.
 - **Each GIF frame sends only what changed**: pixels that would come out as
   the colour already shown are transparent, the frame is cut to the box
   around the rest, and a frame with no change just lengthens the one before.
@@ -659,6 +688,12 @@ emulator, so none of it has run on a phone. Before a release, check at least:
 - [ ] Editor preview plays, seeks and updates for every tool; export in all
       four modes; detached audio lines up after export.
 - [ ] Titles and fades appear at the same times in preview and export.
+- [ ] Titles sharing overlays: import a subtitle file of 30+ lines — the
+      preview plays and the export finishes, each caption on and off at
+      its time, also across a cut and after seeking back; two titles on
+      screen together stack as listed; a title that ends exactly as a clip
+      does shows to its last frame; a clip with no title over it looks as
+      before.
 - [ ] Film grain: fine and natural at 1:1 on the phone, the same in preview
       and export, moving every frame; no mesh or banding at coarse size.
       Each preset and control changes the preview; *Show grain only* never
@@ -681,6 +716,16 @@ emulator, so none of it has run on a phone. Before a release, check at least:
       browser and a chat app; cancel mid-way leaves no file; a still stretch
       stays a single long frame.
 - [ ] Drafts reopen after the app is killed (persisted document permissions).
+- [ ] Coming back: switch between Record, Library and Settings quickly
+      after a long recording — "Last recording" shows its details at once
+      the second time; the Library never shows
+      "No recordings" when there are some; rename or delete a recording
+      and its details and thumbnail follow; grant the read permission and
+      older recordings appear without leaving the page.
+- [ ] Editor drags: with the mixer open, turn a knob of the 10-band EQ and
+      drag a fader — smooth, and the other knobs and strips still follow
+      presets, reset and undo; drag brightness with a long timeline on
+      screen; trim a clip and its thumbnails follow.
 - [ ] Trim: drag both ends of a video clip, an audio piece and a picture-in-
       picture layer, quickly and slowly, while playing and paused, with and
       without mixer effects — the app stays up; the preview catches up when
@@ -778,6 +823,40 @@ it when tapped. The meters are read in their own drawing. The timeline ruler
 draws only the marks on screen, measured against a fixed width so the text
 measurer's cache serves them; a long project used to measure ~850 labels per
 redraw. Nothing here has been profiled on a phone.
+
+**What a drag redraws.** A slider or knob drag makes a new project many
+times a second, and whatever is handed the project, or something made from
+it, is redone each time. So: the timeline takes the lists it draws, not the
+project — a look, grain, canvas or mixer drag leaves those lists the very
+same objects (`TimelineTest` holds the model to that) and the timeline is
+skipped; clips are keyed, and each thumbnail is a composable of its own,
+loaded per quarter second as `Thumbnails.frame` rounds, so it is left alone
+unless its own picture changes. An effect card's colour scheme is one
+object for good: Material hands a scheme down as a static value, and one
+made afresh on each recomposition redid everything in the card — all 51
+knobs of the 10-band EQ for a turn of one. Its callbacks hold the effect's
+id, not the effect, which is a new object on every step. Parameter lists
+are built once per effect type. The mixer's strips are each given a mix
+that stays the same object while its values do, and each meter redraws in a
+layer of its own. Trim, Text and Position read the playhead when a button
+is tapped; they used to be handed it, and were redone 30 times a second
+while playing. Reasoned from the code, not profiled.
+
+**Read once, kept.** File details walk every sample of each track — seconds
+of disk on a long recording. They were read again each time the Record page
+or a Details sheet came back on screen, and a read left half-way ran to its
+end and was thrown away. `KeyedOnce` (pure) loads once per key however many
+ask, in the app's scope rather than the asking screen's, and keeps the last
+32; the key is the file's address, size and time of last write, so a file
+written again is read again. The Library's list is likewise kept
+(`RecordingsRepository.recordings`): the screen leaves on every tab switch,
+and used to come back to an empty list — "No recordings" for a frame or
+two — with a new observer and a new query. It comes back to the list it
+left; the observer goes five seconds after the last watcher. Library
+thumbnails already in memory show from the first frame, and at most four
+load at a time, so a fling no longer starts a load per row passed. The
+Record page's timer ticks on the second and not at all while the app is
+behind another, as it is for most of a recording.
 
 **Cancelling an export** stops it and discards the file up to the moment the
 finished file starts being published to the gallery (`PublishGate`). From
