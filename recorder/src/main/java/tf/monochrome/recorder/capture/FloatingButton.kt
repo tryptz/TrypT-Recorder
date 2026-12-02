@@ -126,7 +126,9 @@ class FloatingButton(context: Context, private val actions: Actions) {
     }
 
     fun onConfigurationChanged() {
-        clampY()
+        // A rotation in the middle of a drag: the height it goes by is stale.
+        dragScreenH = screenSize().second
+        clampY(dragScreenH)
         update()
     }
 
@@ -154,8 +156,14 @@ class FloatingButton(context: Context, private val actions: Actions) {
         dm.widthPixels to dm.heightPixels
     }
 
-    private fun clampY() {
-        val (_, h) = screenSize()
+    /**
+     * The screen's height for the length of a drag. Asking for it on every
+     * move was a call to the window manager per touch event (a binder call
+     * on Android 11–13), on top of the one that moves the window.
+     */
+    private var dragScreenH = 0
+
+    private fun clampY(h: Int = screenSize().second) {
         val viewH = root?.height?.takeIf { it > 0 } ?: 0
         params.y = params.y.coerceIn(0, (h - viewH - margin).coerceAtLeast(0))
     }
@@ -165,8 +173,9 @@ class FloatingButton(context: Context, private val actions: Actions) {
     // expands into open towards the middle of the screen, not off its edge.
     private fun onDragStart() {
         val r = root ?: return
+        val (w, h) = screenSize()
+        dragScreenH = h
         if (params.gravity and Gravity.END == Gravity.END) {
-            val (w, _) = screenSize()
             params.x = w - params.x - r.width
         }
         params.gravity = Gravity.TOP or Gravity.START
@@ -175,7 +184,7 @@ class FloatingButton(context: Context, private val actions: Actions) {
     private fun onDrag(dx: Float, dy: Float) {
         params.x += dx.roundToInt()
         params.y += dy.roundToInt()
-        clampY()
+        if (dragScreenH > 0) clampY(dragScreenH) else clampY()
         update()
     }
 

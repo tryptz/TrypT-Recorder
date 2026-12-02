@@ -532,12 +532,18 @@ class ScreenRecorder(
      * Shared encoder→muxer drain; exits on EOS or codec teardown. Anything
      * thrown while recording (a codec error, a muxer that refuses a track)
      * stops the capture; after stop() it is the teardown and is ignored.
+     *
+     * The wait is long because nothing is done between waits: the call
+     * returns the moment the encoder has output, a format or EOS. At 10 ms
+     * both drain threads woke a hundred times a second for nothing whenever
+     * the screen was still or the recording paused — each a round trip
+     * through the codec's own thread.
      */
     private fun drainLoop(codec: MediaCodec, isVideo: Boolean, gate: MuxerGate) {
         val info = MediaCodec.BufferInfo()
         try {
             while (true) {
-                val idx = codec.dequeueOutputBuffer(info, 10_000)
+                val idx = codec.dequeueOutputBuffer(info, DRAIN_WAIT_US)
                 when {
                     idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> gate.addTrack(isVideo, codec.outputFormat)
                     idx >= 0 -> {
@@ -681,6 +687,12 @@ class ScreenRecorder(
         private const val MAX_PENDING_BYTES = 32 * 1024 * 1024
         /** How long stop() waits for each worker thread. */
         private const val JOIN_MS = 3_000L
+        /**
+         * How long a drain thread waits for encoder output. Only bounds how
+         * soon a thread that never got its EOS notices the codec is gone;
+         * not endless, so that it always comes back to find out.
+         */
+        private const val DRAIN_WAIT_US = 250_000L
         /** AudioRecord buffer asked for, in milliseconds. */
         private const val BUFFER_MS = 500
         /** Encoder sizes/rates tried before a start is given up. */

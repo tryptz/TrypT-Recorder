@@ -9,7 +9,7 @@ repository; this repository is its standalone home.
 ## Build and test
 
 ```
-./gradlew :recorder:testDebugUnitTest    # 295 JVM tests, no device
+./gradlew :recorder:testDebugUnitTest    # 296 JVM tests, no device
 ./gradlew :recorder:lintDebug            # clean: 0 errors, 0 warnings
 ./gradlew :recorder:assembleDebug        # signed with the committed recorder/debug.keystore
 ./gradlew :recorder:assembleRelease      # R8-minified, ~7.3 MB
@@ -207,6 +207,13 @@ Android/Media3 layers only carry them out.
   sample waiting for the other track's format. Samples now queue until the muxer
   can start, and if audio never produces a format the file is written without it
   rather than not at all.
+- **The drain threads wait; they do not poll.** Each asks its encoder for
+  output with a quarter-second wait and does nothing between waits: the call
+  returns the moment there is a sample, a format or the end of the stream.
+  With the 10 ms wait it had, both threads woke a hundred times a second for
+  nothing whenever the screen was still or the recording paused, each a round
+  trip through the codec's own thread. Not endless, so a thread that never
+  got its end of stream still comes back to find the codec gone.
 - **Pausing never drops video frames** (a P-frame needs its predecessor); a frame
   already in flight is clamped to the pause's start. No
   `KEY_REPEAT_PREVIOUS_FRAME_AFTER`: a repeating encoder would invent frames

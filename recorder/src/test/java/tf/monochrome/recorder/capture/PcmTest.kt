@@ -53,6 +53,40 @@ class PcmTest {
     }
 
     @Test
+    fun `fifo matches a sample-by-sample model through random writes and reads`() {
+        // The fifo copies in bulk across its wrap point; the model does the
+        // plain thing, one sample at a time: drop the oldest when full, pad
+        // with silence when empty.
+        val random = java.util.Random(7)
+        for (capacity in intArrayOf(1, 2, 5, 16, 64)) {
+            val fifo = ShortFifo(capacity)
+            val model = ArrayDeque<Short>()
+            var next = 1
+            repeat(4_000) {
+                if (random.nextBoolean()) {
+                    val count = random.nextInt(capacity * 2 + 2)
+                    val src = ShortArray(count + random.nextInt(3)) { (next++ and 0x7FFF).toShort() }
+                    fifo.write(src, count)
+                    for (i in 0 until count) {
+                        if (model.size == capacity) model.removeFirst()
+                        model.addLast(src[i])
+                    }
+                } else {
+                    val count = random.nextInt(capacity * 2 + 2)
+                    val dst = ShortArray(count + 2) { 9 }
+                    val real = fifo.readPadded(dst, count)
+                    val expected = ShortArray(count + 2) { 9 }
+                    val have = minOf(count, model.size)
+                    for (i in 0 until count) expected[i] = if (i < have) model.removeFirst() else 0
+                    assertEquals(have, real)
+                    assertArrayEquals(expected, dst)
+                }
+                assertEquals(model.size, fifo.available)
+            }
+        }
+    }
+
+    @Test
     fun `a write larger than the fifo keeps only the newest`() {
         val f = ShortFifo(3)
         f.write(shortArrayOf(1, 2, 3, 4, 5), 5)

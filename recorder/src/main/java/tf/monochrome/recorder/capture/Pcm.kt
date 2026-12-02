@@ -51,23 +51,24 @@ class ShortFifo(capacity: Int) {
         }
         val overflow = size + n - buf.size
         if (overflow > 0) drop(overflow)
-        var tail = (head + size) % buf.size
-        for (i in 0 until n) {
-            buf[tail] = src[from + i]
-            tail = if (tail + 1 == buf.size) 0 else tail + 1
-        }
+        // Up to the end of the ring, then the rest from its start: two bulk
+        // copies rather than a wrap test per sample.
+        val tail = (head + size) % buf.size
+        val first = minOf(n, buf.size - tail)
+        System.arraycopy(src, from, buf, tail, first)
+        System.arraycopy(src, from + first, buf, 0, n - first)
         size += n
     }
 
     /** Reads exactly [count] samples into [dst], padding with zeros past what is buffered. Returns how many were real. */
     fun readPadded(dst: ShortArray, count: Int): Int {
         val real = minOf(count, size)
-        for (i in 0 until real) {
-            dst[i] = buf[head]
-            head = if (head + 1 == buf.size) 0 else head + 1
-        }
+        val first = minOf(real, buf.size - head)
+        System.arraycopy(buf, head, dst, 0, first)
+        System.arraycopy(buf, 0, dst, first, real - first)
+        head = (head + real) % buf.size
         size -= real
-        for (i in real until count) dst[i] = 0
+        if (real < count) dst.fill(0, real, count)
         return real
     }
 
