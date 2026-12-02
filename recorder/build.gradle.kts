@@ -43,8 +43,8 @@ android {
         targetSdk = 36
         // No 32-bit x86: only old emulators run it. x86_64 stays for ChromeOS.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
-        versionCode = 18
-        versionName = "2.0.0-preview.11"
+        versionCode = 19
+        versionName = "2.0.0-preview.12"
     }
 
     // The app is in English only, but AndroidX libraries bring their strings
