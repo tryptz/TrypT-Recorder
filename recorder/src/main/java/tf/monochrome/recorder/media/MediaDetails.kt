@@ -134,6 +134,17 @@ object Codecs {
     }
 
     /**
+     * The profile and level named from a video track's csd-0, for H.264,
+     * H.265 and AV1; null for other codecs or bytes that do not parse.
+     */
+    fun profileLevel(mime: String, csd0: ByteArray): Pair<String, String>? = when (mime.lowercase()) {
+        "video/avc" -> avcProfileLevel(csd0)?.let { (p, c, l) -> avcProfile(p, c) to avcLevel(l) }
+        "video/hevc" -> hevcProfileLevel(csd0)?.let { (p, t, l) -> hevcProfile(p) to hevcLevel(l, t) }
+        "video/av01" -> av1ProfileLevel(csd0)?.let { (p, t, l) -> av1Profile(p) to av1Level(l, t) }
+        else -> null
+    }
+
+    /**
      * (profile_idc, constraint flags, level_idc) from an H.264 sequence
      * parameter set, given either as Annex-B (start code + NAL, which is what
      * MediaExtractor hands out as csd-0) or as an avcC record.
@@ -175,6 +186,99 @@ object Codecs {
         levelIdc % 10 == 0 -> (levelIdc / 10).toString()
         else -> "${levelIdc / 10}.${levelIdc % 10}"
     }
+
+    /**
+     * (general_profile_idc, general_tier_flag, general_level_idc) from an
+     * H.265 sequence parameter set, given either as Annex-B (VPS, SPS and PPS
+     * with start codes, which is what MediaExtractor hands out as csd-0) or as
+     * an hvcC record.
+     */
+    fun hevcProfileLevel(csd0: ByteArray): Triple<Int, Int, Int>? {
+        if (csd0.size >= 13 && csd0[0].toInt() == 1) {
+            // hvcC: version, profile space/tier/profile, 4 + 6 flag bytes, level.
+            return Triple(u(csd0[1]) and 0x1F, (u(csd0[1]) shr 5) and 1, u(csd0[12]))
+        }
+        var i = 0
+        while (i + 2 < csd0.size) {
+            if (csd0[i].toInt() == 0 && csd0[i + 1].toInt() == 0 && csd0[i + 2].toInt() == 1) {
+                val nal = i + 3
+                if (nal < csd0.size && ((u(csd0[nal]) shr 1) and 0x3F) == HEVC_SPS) {
+                    // After the 2-byte NAL header: one byte of ids, then
+                    // profile_tier_level — profile byte, 4 + 6 flag bytes, level.
+                    val sps = unescape(csd0, from = nal + 2, count = 13) ?: return null
+                    return Triple(sps[1] and 0x1F, (sps[1] shr 5) and 1, sps[12])
+                }
+                i = nal
+            } else {
+                i++
+            }
+        }
+        return null
+    }
+
+    fun hevcProfile(profileIdc: Int): String = when (profileIdc) {
+        1 -> "Main"
+        2 -> "Main 10"
+        3 -> "Main Still Picture"
+        4 -> "Range Extensions"
+        9 -> "Screen Content"
+        else -> "profile $profileIdc"
+    }
+
+    /** general_level_idc is 30 × the level: 123 → "4.1", 120 → "4"; a High-tier stream says so. */
+    fun hevcLevel(levelIdc: Int, tier: Int): String {
+        val minor = levelIdc % 30 / 3
+        val level = if (minor == 0) "${levelIdc / 30}" else "${levelIdc / 30}.$minor"
+        return if (tier == 1) "$level High tier" else level
+    }
+
+    /**
+     * (seq_profile, seq_tier_0, seq_level_idx_0) from an av1C record, which
+     * MediaExtractor hands out whole as csd-0: marker and version (0x81),
+     * then profile and level in one byte, then the tier's bit.
+     */
+    fun av1ProfileLevel(csd0: ByteArray): Triple<Int, Int, Int>? {
+        if (csd0.size < 4 || u(csd0[0]) != 0x81) return null
+        return Triple(u(csd0[1]) shr 5, u(csd0[2]) shr 7, u(csd0[1]) and 0x1F)
+    }
+
+    fun av1Profile(profile: Int): String = when (profile) {
+        0 -> "Main"
+        1 -> "High"
+        2 -> "Professional"
+        else -> "profile $profile"
+    }
+
+    /** seq_level_idx 8 → "4.0", 13 → "5.1" (2 + idx / 4, then idx % 4); 31 sets no limits. */
+    fun av1Level(levelIdx: Int, tier: Int): String {
+        if (levelIdx == 31) return "Max"
+        val level = "${2 + levelIdx / 4}.${levelIdx % 4}"
+        return if (tier == 1) "$level High tier" else level
+    }
+
+    /**
+     * [count] bytes of a NAL unit's payload from [from], with the emulation
+     * prevention bytes taken out (an 03 after two zeros is padding the
+     * encoder added). Null if the payload is shorter.
+     */
+    private fun unescape(data: ByteArray, from: Int, count: Int): IntArray? {
+        val out = IntArray(count)
+        var n = 0
+        var zeros = 0
+        var i = from
+        while (n < count && i < data.size) {
+            val b = u(data[i++])
+            if (zeros >= 2 && b == 3) {
+                zeros = 0
+                continue
+            }
+            zeros = if (b == 0) zeros + 1 else 0
+            out[n++] = b
+        }
+        return if (n == count) out else null
+    }
+
+    private const val HEVC_SPS = 33
 
     /** MPEG-4 audio object type from an AudioSpecificConfig. */
     fun aacObjectType(csd0: ByteArray): Int? {

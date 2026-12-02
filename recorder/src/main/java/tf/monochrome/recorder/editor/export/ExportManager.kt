@@ -246,7 +246,9 @@ object ExportManager {
         val t = Transformer.Builder(app)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .apply {
-                if (!audioOnly) setVideoMimeType(MimeTypes.VIDEO_H264)
+                // Media3 falls back to H.265, then H.264, if the phone has no
+                // encoder for the codec or its muxer cannot carry it (AV1 before Android 14).
+                if (!audioOnly) setVideoMimeType(plan.videoCodec.mime)
                 plan.mixer?.let { setAudioMixerFactory(RecorderAudioMixerFactory(it)) }
             }
             .setEncoderFactory(AacEncoderFactory(app, encoders, plan.audioBitrate, plan.frameRate?.fps))

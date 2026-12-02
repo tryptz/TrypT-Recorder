@@ -15,6 +15,10 @@ Android 10 or newer.
   from native down to 480p; three quality levels. If a phone's encoder cannot
   manage a setting, the recorder lowers resolution first (to 720p), then frame
   rate, instead of failing.
+- **H.264, H.265 or AV1**. H.265 and AV1 make a smaller file at the same
+  quality. Settings offers the ones the phone has a hardware encoder for (AV1
+  also needs Android 14); a recording the phone cannot make in its codec is
+  made in the next one down, and the "saved" notification says so.
 - **48 kHz stereo AAC at 320 kbps**: device audio (captured digitally, no room
   noise), microphone (stereo where the phone has the microphones), both mixed,
   or none.
@@ -30,7 +34,8 @@ Android 10 or newer.
   move, trim, split, fade or delete independently; *Restore audio* puts it back.
 - Export as video, **video without sound**, **sound only** (M4A), or a
   looping **GIF** (320–640p, 10–25 fps, with every edit in it) — plus a
-  one-tap *Extract audio* in the library.
+  one-tap *Extract audio* in the library. Videos export in H.264, H.265 or
+  AV1, starting in the codec recordings are made in.
 - **Crop by touch**: drag the corners, edges or the whole box on the picture,
   any size and shape, or held to 1:1, 4:5, 9:16, 16:9, 4:3 or 3:4.
 - **Film grain** with professional controls: film-format presets, amount,

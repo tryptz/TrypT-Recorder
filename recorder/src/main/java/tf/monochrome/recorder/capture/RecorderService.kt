@@ -353,7 +353,7 @@ class RecorderService : Service() {
             mode.refreshRate,
         )
         val plan = CapturePlanner.plan(w, h, maxHz, s.resolution, s.frameRate, s.quality)
-        return CaptureSpec(EncoderFit.fit(plan, s.quality), resources.configuration.densityDpi, s.audioSource)
+        return CaptureSpec(EncoderFit.fit(plan, s.quality, s.videoCodec), resources.configuration.densityDpi, s.audioSource, s.videoCodec)
     }
 
     private fun pauseCapture() {
@@ -424,7 +424,15 @@ class RecorderService : Service() {
                 val result = when {
                     out == null -> Finished.NothingRecorded
                     !ok -> { out.discard(resolver); Finished.NothingRecorded }
-                    else -> out.publish(resolver)?.let { Finished.Saved(it.copy(audioKbps = rec.audioBitrate / 1000)) }
+                    else -> out.publish(resolver)?.let {
+                        Finished.Saved(
+                            it.copy(
+                                audioKbps = rec.audioBitrate / 1000,
+                                videoCodec = rec.recordedCodec,
+                                codecWanted = rec.wantedCodec.takeIf { wanted -> wanted != rec.recordedCodec },
+                            ),
+                        )
+                    }
                         // Never leave the file pending (invisible, and deleted by the system a week later).
                         ?: run { out.discard(resolver); Finished.PublishFailed }
                 }
@@ -610,6 +618,18 @@ class RecorderService : Service() {
         return b.build()
     }
 
+    /**
+     * "name · H.265 · 320 kbps stereo audio": what the encoders were really
+     * configured with, so a phone that could not record the codec asked
+     * for, or reach 320 kbps, says so instead of hiding it.
+     */
+    private fun savedText(saved: SavedRecording): String {
+        val codec = saved.videoCodec ?: return saved.displayName
+        val video = saved.codecWanted?.let { getString(R.string.notif_saved_codec_fallback, codec.label, it.label) } ?: codec.label
+        return if (saved.audioKbps > 0) getString(R.string.notif_saved_text, saved.displayName, video, saved.audioKbps)
+        else getString(R.string.notif_saved_text_silent, saved.displayName, video)
+    }
+
     private fun postSavedNotification(context: Context, saved: SavedRecording) {
         val uri = saved.uri.toUri()
         val edit = PendingIntent.getActivity(
@@ -630,10 +650,7 @@ class RecorderService : Service() {
         val n = NotificationCompat.Builder(context, RecorderApp.CHANNEL_SAVED)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.notif_saved_title))
-            .setContentText(
-                if (saved.audioKbps > 0) getString(R.string.notif_saved_text, saved.displayName, saved.audioKbps)
-                else saved.displayName,
-            )
+            .setContentText(savedText(saved))
             .setAutoCancel(true)
             .setContentIntent(edit)
             .addAction(0, getString(R.string.action_edit), edit)

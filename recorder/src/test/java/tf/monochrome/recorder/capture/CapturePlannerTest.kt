@@ -3,6 +3,7 @@ package tf.monochrome.recorder.capture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tf.monochrome.recorder.media.VideoCodec
 import tf.monochrome.recorder.settings.QualityPreset
 import tf.monochrome.recorder.settings.ResolutionPreset
 
@@ -76,6 +77,30 @@ class CapturePlannerTest {
         assertEquals(30, fb.last().fps)
         assertTrue(fb.none { it == plan })
         assertEquals(fb.size, fb.toSet().size)
+    }
+
+    @Test
+    fun `H265 and AV1 get their share of the bits, still within the limits`() {
+        val h264 = CapturePlanner.bitrate(1080, 2400, 60, QualityPreset.MEDIUM)
+        assertEquals(h264, CapturePlanner.bitrate(1080, 2400, 60, QualityPreset.MEDIUM, VideoCodec.H264))
+        assertEquals((1080L * 2400 * 60 * 0.08 * 0.75).toInt(), CapturePlanner.bitrate(1080, 2400, 60, QualityPreset.MEDIUM, VideoCodec.H265))
+        assertEquals((1080L * 2400 * 60 * 0.08 * 0.65).toInt(), CapturePlanner.bitrate(1080, 2400, 60, QualityPreset.MEDIUM, VideoCodec.AV1))
+        // The cap and the floor hold whatever the codec.
+        assertEquals(60_000_000, CapturePlanner.bitrate(3200, 1440, 165, QualityPreset.HIGH, VideoCodec.AV1))
+        assertEquals(1_000_000, CapturePlanner.bitrate(320, 240, 15, QualityPreset.LOW, VideoCodec.AV1))
+    }
+
+    @Test
+    fun `fallbacks are sized for the codec they are tried in`() {
+        val plan = CapturePlanner.plan(1080, 2400, 60f, ResolutionPreset.NATIVE, 60, QualityPreset.MEDIUM)
+        val avc = CapturePlanner.fallbacks(plan, QualityPreset.MEDIUM)
+        val hevc = CapturePlanner.fallbacks(plan, QualityPreset.MEDIUM, VideoCodec.H265)
+        // The same sizes and rates, in the same order; only the bits differ.
+        assertEquals(avc.map { Triple(it.width, it.height, it.fps) }, hevc.map { Triple(it.width, it.height, it.fps) })
+        avc.zip(hevc).forEach { (a, h) ->
+            assertEquals(CapturePlanner.bitrate(h.width, h.height, h.fps, QualityPreset.MEDIUM, VideoCodec.H265), h.bitrate)
+            assertTrue(h.bitrate <= a.bitrate)
+        }
     }
 
     @Test

@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,6 +82,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import tf.monochrome.recorder.R
 import tf.monochrome.recorder.editor.export.ExportMode
 import tf.monochrome.recorder.editor.export.ExportPlanner
@@ -93,7 +96,9 @@ import tf.monochrome.recorder.editor.export.PlanResult
 import tf.monochrome.recorder.editor.model.AspectPreset
 import tf.monochrome.recorder.editor.model.Project
 import tf.monochrome.recorder.editor.model.TimelineRate
+import tf.monochrome.recorder.capture.EncoderFit
 import tf.monochrome.recorder.capture.formatDuration
+import tf.monochrome.recorder.media.VideoCodec
 import tf.monochrome.recorder.ui.glass.GlassButton
 import tf.monochrome.recorder.ui.glass.GlassPanel
 import tf.monochrome.recorder.ui.glass.GlassPill
@@ -168,7 +173,22 @@ internal fun exportFormatLabel(settings: ExportSettings): String = when (setting
     ExportMode.VIDEO, ExportMode.VIDEO_ONLY -> buildString {
         append(resolutionShort(settings.resolution))
         settings.frameRate?.let { append(" · ").append(it.label) }
+        // H.264 is the expected; only another codec is worth the room.
+        if (settings.videoCodec != VideoCodec.H264) append(" · ").append(settings.videoCodec.label)
     }
+}
+
+/**
+ * The codecs this phone can export in — a software encoder counts, since an
+ * export is not live; it is only slower. Read off main; until then every
+ * codec, which Media3 would bring down to one the phone has.
+ */
+@Composable
+internal fun rememberExportCodecs(): List<VideoCodec> {
+    val codecs by produceState(EncoderFit.availableCodecsIfListed(realtime = false)) {
+        value = withContext(Dispatchers.IO) { EncoderFit.availableCodecs(realtime = false) }
+    }
+    return codecs ?: VideoCodec.entries
 }
 
 @Composable
@@ -290,6 +310,18 @@ private fun VideoSettings(settings: ExportSettings, onChange: (ExportSettings) -
         onSelect = { onChange(settings.copy(quality = qualities[it])) },
         description = stringResource(R.string.export_quality),
     )
+    val codecs = rememberExportCodecs()
+    // A phone that exports only H.264 has nothing to choose.
+    if (codecs.size > 1) {
+        Spacer(Modifier.height(12.dp))
+        SettingHeader(stringResource(R.string.export_codec), stringResource(codecHint(settings.videoCodec)))
+        Segmented(
+            options = codecs.map { it.label },
+            selected = codecs.indexOf(settings.videoCodec),
+            onSelect = { onChange(settings.copy(videoCodec = codecs[it])) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable
@@ -735,6 +767,12 @@ private fun exportQualityName(q: ExportQuality) = when (q) {
     ExportQuality.LOW -> R.string.quality_low
     ExportQuality.STANDARD -> R.string.quality_standard
     ExportQuality.HIGH -> R.string.quality_high
+}
+
+internal fun codecHint(c: VideoCodec) = when (c) {
+    VideoCodec.H264 -> R.string.export_codec_hint_h264
+    VideoCodec.H265 -> R.string.export_codec_hint_h265
+    VideoCodec.AV1 -> R.string.export_codec_hint_av1
 }
 
 /**

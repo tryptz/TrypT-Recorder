@@ -28,6 +28,8 @@ import tf.monochrome.recorder.editor.model.detachAudio
 import tf.monochrome.recorder.editor.model.moveAudio
 import tf.monochrome.recorder.editor.model.setClipSpeed
 import tf.monochrome.recorder.editor.model.setClipVolume
+import tf.monochrome.recorder.editor.store.ProjectStore
+import tf.monochrome.recorder.media.VideoCodec
 
 class ExportPlannerTest {
     private fun plan(p: Project, mode: ExportMode = ExportMode.VIDEO, res: ExportResolution = ExportResolution.ORIGINAL): ExportPlan =
@@ -268,6 +270,38 @@ class ExportPlannerTest {
         val pl = gif(p, quality = ExportQuality.LOW)
         val v = pl.visuals!!
         assertEquals(ExportPlanner.bitrate(v.width, v.height, ExportQuality.HIGH, 60f), pl.videoBitrate)
+    }
+
+    @Test
+    fun `a video export carries its codec and is given that codec's share of the bits`() {
+        val p = project(video("a", 10).copy(frameRate = 60f))
+        fun planIn(codec: VideoCodec, mode: ExportMode = ExportMode.VIDEO) =
+            (ExportPlanner.plan(p, ExportSettings(mode = mode, resolution = ExportResolution.P720, videoCodec = codec)) as PlanResult.Ok).plan
+        assertEquals(VideoCodec.H264, plan(p).videoCodec)
+        assertEquals(VideoCodec.H265, planIn(VideoCodec.H265).videoCodec)
+        assertEquals(VideoCodec.AV1, planIn(VideoCodec.AV1, ExportMode.VIDEO_ONLY).videoCodec)
+        val v = planIn(VideoCodec.AV1).visuals!!
+        assertEquals(ExportPlanner.bitrate(v.width, v.height, ExportQuality.STANDARD, 60f, VideoCodec.AV1), planIn(VideoCodec.AV1).videoBitrate)
+        assertEquals(0.75, planIn(VideoCodec.H265).videoBitrate.toDouble() / planIn(VideoCodec.H264).videoBitrate, 0.01)
+        assertEquals(0.65, planIn(VideoCodec.AV1).videoBitrate.toDouble() / planIn(VideoCodec.H264).videoBitrate, 0.01)
+    }
+
+    @Test
+    fun `a gif's source video is always H264, whatever codec is chosen`() {
+        val p = project(video("a", 10).copy(frameRate = 60f))
+        val pl = (ExportPlanner.plan(p, ExportSettings(mode = ExportMode.GIF, videoCodec = VideoCodec.AV1)) as PlanResult.Ok).plan
+        assertEquals(VideoCodec.H264, pl.videoCodec)
+        val v = pl.visuals!!
+        assertEquals(ExportPlanner.bitrate(v.width, v.height, ExportQuality.HIGH, 60f), pl.videoBitrate)
+    }
+
+    @Test
+    fun `an export queued before codecs could be chosen comes back as H264`() {
+        val old = """{"mode":"VIDEO","resolution":"P720","quality":"HIGH"}"""
+        assertEquals(VideoCodec.H264, ProjectStore.JSON.decodeFromString(ExportSettings.serializer(), old).videoCodec)
+        val av1 = ExportSettings(videoCodec = VideoCodec.AV1)
+        val json = ProjectStore.JSON.encodeToString(ExportSettings.serializer(), av1)
+        assertEquals(av1, ProjectStore.JSON.decodeFromString(ExportSettings.serializer(), json))
     }
 
     @Test

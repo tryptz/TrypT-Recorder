@@ -18,6 +18,7 @@ import android.util.Log
 import android.view.Surface
 import tf.monochrome.recorder.settings.AudioSource
 import tf.monochrome.recorder.editor.model.AudioRole
+import tf.monochrome.recorder.media.VideoCodec
 import java.io.FileDescriptor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,16 +30,18 @@ data class CaptureSpec(
     val video: List<VideoEncoderChoice>,
     val densityDpi: Int,
     val audio: AudioSource,
+    /** The codec the settings asked for; [video] may start further down ([VideoCodec.fallbacks]). */
+    val codec: VideoCodec = VideoCodec.H264,
 )
 
 /**
  * Screen + audio capture into an MP4, grown out of Tryptify's
  * DebugScreenRecorder.
  *
- * Video: a VirtualDisplay mirrors the default display into an H.264 surface
- * encoder. Audio: 48 kHz stereo PCM16 → 320 kbps AAC, from the device's playback
- * (AudioPlaybackCapture: media, game and unknown usages — no microphone, no
- * room, no AGC), the microphone, or both mixed. Both tracks are stamped on the
+ * Video: a VirtualDisplay mirrors the default display into an H.264, H.265
+ * or AV1 surface encoder. Audio: 48 kHz stereo PCM16 → 320 kbps AAC, from
+ * the device's playback (AudioPlaybackCapture: media, game and unknown
+ * usages — no microphone, no room, no AGC), the microphone, or both mixed. Both tracks are stamped on the
  * monotonic clock, as in the original, so MediaMuxer keeps them in sync.
  *
  * What changed from the debug tool, and why:
@@ -94,6 +97,13 @@ class ScreenRecorder(
     var audioBitrate: Int = 0
         private set
 
+    /** The codec the picture is being written in — the next one down if the one asked for could not be had. */
+    var recordedCodec: VideoCodec = VideoCodec.H264
+        private set
+
+    /** The codec the settings asked for. */
+    val wantedCodec: VideoCodec get() = spec.codec
+
     val isPaused: Boolean get() = clock.isPaused
 
     /** A worker thread has failed; [onFatalError] was (or, if set late, would have been) called. */
@@ -118,7 +128,7 @@ class ScreenRecorder(
         // that fails part-way is fully released by stop().
         val v = openVideoEncoder()
         val vCodec = checkNotNull(videoCodec)
-        Log.i(TAG, "capture ${v.width}x${v.height}@${v.fps} ${v.bitrate / 1000} kbps audio=${spec.audio}")
+        Log.i(TAG, "capture ${recordedCodec.label} ${v.width}x${v.height}@${v.fps} ${v.bitrate / 1000} kbps audio=${spec.audio}")
         val surface = vCodec.createInputSurface()
         inputSurface = surface
         vCodec.start()
@@ -165,22 +175,26 @@ class ScreenRecorder(
 
     /**
      * Creates and configures the first encoder choice that accepts its
-     * format, by name ([EncoderFit.fit]). Leaves it in [videoCodec].
+     * format, by name ([EncoderFit.fit]). Leaves it in [videoCodec]. Up to
+     * [MAX_ENCODER_ATTEMPTS] sizes per codec, so a codec that refuses them
+     * all still leaves the next codec its turn.
      */
     private fun openVideoEncoder(): VideoPlan {
         var last: Exception? = null
-        for (choice in spec.video.take(MAX_ENCODER_ATTEMPTS)) {
+        val attempts = spec.video.groupBy { it.codec }.values.flatMap { it.take(MAX_ENCODER_ATTEMPTS) }
+        for (choice in attempts) {
             val codec = try {
                 choice.codecName?.let { MediaCodec.createByCodecName(it) }
-                    ?: MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                    ?: MediaCodec.createEncoderByType(choice.codec.mime)
             } catch (e: Exception) {
-                Log.w(TAG, "cannot create ${choice.codecName ?: "the AVC encoder"}", e)
+                Log.w(TAG, "cannot create ${choice.codecName ?: "the ${choice.codec.label} encoder"}", e)
                 last = e
                 continue
             }
             videoCodec = codec
             try {
-                configureVideo(codec, choice.plan)
+                configureVideo(codec, choice.plan, choice.codec)
+                recordedCodec = choice.codec
                 return choice.plan
             } catch (e: Exception) {
                 val p = choice.plan
@@ -193,15 +207,15 @@ class ScreenRecorder(
         throw last ?: IllegalStateException("no video encoder")
     }
 
-    private fun configureVideo(codec: MediaCodec, plan: VideoPlan) {
+    private fun configureVideo(codec: MediaCodec, plan: VideoPlan, kind: VideoCodec) {
         try {
-            codec.configure(EncoderFit.videoFormat(plan, realtime = true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.configure(EncoderFit.videoFormat(plan, kind, realtime = true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         } catch (e: Exception) {
             // Some encoders refuse the real-time/operating-rate hints at high
             // frame rates while accepting the format itself.
             Log.w(TAG, "encoder refused real-time hints; configuring without them", e)
             codec.reset()
-            codec.configure(EncoderFit.videoFormat(plan, realtime = false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.configure(EncoderFit.videoFormat(plan, kind, realtime = false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         }
     }
 

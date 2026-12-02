@@ -56,6 +56,10 @@ The signer's SHA-256 must start `80:11:86:31`.
   quality, oriented the way the phone is held
   when recording starts. The device's encoder is asked what it supports, and the
   recorder steps down rather than failing (`EncoderFit`).
+- Video in **H.264, H.265 or AV1** (default H.264). Settings offers the codecs
+  the phone can record in; one it cannot is recorded in the next one down
+  (AV1 → H.265 → H.264), and the "Recording saved" notification names the
+  codec used — "H.264 (this phone cannot record AV1)" when it fell back.
 - Audio: 48 kHz **stereo AAC at 320 kbps** — none, device audio (other apps'
   playback, captured digitally — media, game and unknown usages), microphone
   (stereo where the phone has the microphones for it, mono otherwise), or both
@@ -73,8 +77,9 @@ The signer's SHA-256 must start `80:11:86:31`.
   200 MB ("Storage almost full"), and does not start below that.
 
 **File details** — read back from the file itself, not from the settings:
-container, duration, size and overall bitrate; video codec with H.264 profile
-and level, resolution, frame rate, video bitrate and frame count; audio codec
+container, duration, size and overall bitrate; video codec with its profile
+and level (H.264, H.265 and AV1), resolution, frame rate, video bitrate and
+frame count; audio codec
 (AAC object type), sample rate, channels and audio bitrate. *Details* in the
 library and for editor clips, with *Copy* for the whole sheet; a one-line
 summary under "Last recording" and in "Export finished". Bitrates are measured
@@ -121,6 +126,9 @@ the rate while moving (`FrameTiming`) beside the file's average.
   preview and export.
 - Undo/redo (a slider drag is one step), drafts autosaved as JSON.
 - Export resolution (original, 1080p, 720p, 480p) and quality.
+- **Export codec**: H.264, H.265 or AV1, whichever the phone can export in;
+  it starts as the codec recordings are made in. A GIF's intermediate video
+  is always H.264.
 - **Export frame rate**: *Source* keeps every recorded frame at its own
   time; or 24, 25, 29.97, 30, 60, 120 or 165 frames a second, exactly. With
   *Optical flow* on, the frames a higher rate or a slowed clip needs are made
@@ -136,7 +144,8 @@ recorder/src/main/java/tf/monochrome/recorder/
   capture/   ScreenRecorder (the engine), RecorderService (foreground service,
              owns capture + floating button), FloatingButton(+Content),
              CaptureConsentActivity, RecordTileService, RecorderState,
-             CapturePlanner / EncoderFit / PauseClock / Pcm (pure helpers)
+             CapturePlanner / EncoderFit / VideoCodecPicker / PauseClock / Pcm
+             (pure helpers)
   editor/    model/  Project, Timeline ops, History      — pure, JVM-tested
              export/ ExportPlanner (pure) → CompositionFactory (Media3),
                      Effects, ExportManager
@@ -144,13 +153,15 @@ recorder/src/main/java/tf/monochrome/recorder/
                           (pure) ← GifTranscoder (MediaCodec)
              ui/     EditorViewModel, EditorScreen, TimelineView, ToolPanels
              store/  ProjectStore (drafts)
-  media/     MediaStoreFile, MediaProbe, Thumbnails, RecordingsRepository
+  media/     MediaStoreFile, MediaProbe, Thumbnails, RecordingsRepository,
+             VideoCodec (pure)
   settings/  RecorderSettings, SettingsStore
   ui/        Record, Library and Settings screens, theme
 ```
 
 The rule that keeps it testable without a phone: decisions live in pure Kotlin
-(`CapturePlanner`, `PauseClock`, `Pcm`, `AudioTimeline`, `SessionKeys`,
+(`CapturePlanner`, `VideoCodec`, `VideoCodecPicker`, `PauseClock`, `Pcm`,
+`AudioTimeline`, `SessionKeys`,
 `ButtonVisibility`, `StorageGuard`, `CleanupRules`, `BundleValidation`,
 `Timeline`, `History`, `ExportPlanner`, `FrameRetimer`, `CropBox`, `Grain`,
 `ClipTiming`, `CubeLut`, `CoverTracking` / `FramePicker` / `LumaGrid`,
@@ -227,7 +238,33 @@ Android/Media3 layers only carry them out.
 - **The encoder whose limits were checked is the one used.** `EncoderFit`
   returns each size/rate with the codec name that supports it, and the
   recorder creates it by name; creating by type could pick another codec. If
-  configure() still refuses, the next size is tried (up to six).
+  configure() still refuses, the next size is tried (up to six per codec, so
+  a codec that refuses them all still leaves the next codec its turn).
+- **A codec is asked for, not promised.** `VideoCodecPicker` (pure) decides,
+  from the phone's encoder list, which encoder writes each codec: none if
+  the MP4 muxer cannot carry it — MediaMuxer takes AV1 only from Android 14,
+  and Media3's default muxer is the same MediaMuxer — or no encoder takes a
+  720p frame; hardware first, then the phone's order, which is what
+  `findEncoderForFormat` did before codecs could be chosen. A recording never
+  uses a software H.265 or AV1 encoder: they run several times slower than
+  the screen sends frames, and a recording that drops most of its frames is
+  worse than one in the next codec down. H.264 keeps the platform's pick,
+  software included, as the last resort. An export is not live, so it may
+  use a software encoder; it is only slower. A codec keeps its own
+  size/rate step-downs before the next codec is tried, since it was chosen;
+  only the last codec is tried as asked when its encoder lists no size at
+  all. Exports hand the codec to Media3, which falls back the same way —
+  requested, H.265, H.264 — checking both the encoder and the muxer
+  (checked in the 1.10.1 sources: `SampleExporter.findSupportedMimeTypeForEncoderAndMuxer`).
+  The phone's encoders are listed once, off main, when the app starts, so
+  Settings and the export sheet show only what the phone has without waiting.
+- **The same Quality is a smaller file in H.265 and AV1.** Each codec gets a
+  share of H.264's bits for the same setting (`VideoCodec.bitrateFactor`:
+  0.75 and 0.65), recordings and exports alike — they need that much less
+  for the same picture, which is why anyone picks them. Deliberately
+  modest: phone hardware encoders, working in real time, get less out of
+  each codec than the best encoders do. The 1 Mbps floor and the 60 Mbps
+  (50 for exports) ceiling hold whatever the codec.
 - **Edit-ready stems are written on their own thread**, from a bounded queue
   (~2.7 s). The pump only copies into it, so a slow disk never holds up the
   AAC encoder; if it overflows, that stem is dropped and the recording keeps
@@ -594,6 +631,18 @@ emulator, so none of it has run on a phone. Before a release, check at least:
 - [ ] Library → Details on a fresh recording: H.264 profile/level, 165 fps
       while moving, ~320 kbps AAC-LC stereo — and the same figures as a
       media-info app.
+- [ ] Codecs: Settings lists only what the phone records in (AV1 only on
+      Android 14+ with an AV1 hardware encoder). Record in each: the file
+      plays in the gallery and the editor; Details shows H.265 Main / AV1
+      Main with a level, matching a media-info app; the saved notification
+      names the codec; at the same Quality an H.265 file is about three
+      quarters and an AV1 file about two thirds the size of an H.264 one,
+      and looks no worse; 165 fps holds (logcat `EncoderFit` for any
+      step-down). Set AV1 on a phone without it (restore a backup from one
+      that has it): the recording comes out H.265 and the notification
+      says so. Export in each codec, a GIF with H.265 chosen (still made),
+      and an AV1 export on a phone with only Android's software AV1 encoder
+      (slow, but finishes).
 - [ ] On a 165 Hz phone, a game recorded at 165 fps: check the file's frame
       rate in a media-info app, and logcat `EncoderFit` for any step-down.
 - [ ] Floating button: drag, snap, tap to record, pause/stop, long-press menu,

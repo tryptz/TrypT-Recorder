@@ -1,5 +1,7 @@
 package tf.monochrome.recorder.settings
 
+import tf.monochrome.recorder.media.VideoCodec
+
 /** What ends up on the recording's sound track. */
 enum class AudioSource(val needsRecordPermission: Boolean, val usesDevice: Boolean, val usesMic: Boolean) {
     NONE(false, false, false),
@@ -35,6 +37,8 @@ data class RecorderSettings(
      */
     val frameRate: Int = 165,
     val quality: QualityPreset = QualityPreset.MEDIUM,
+    /** Asked for, not promised: a phone that cannot record it gets the next one down ([VideoCodec.fallbacks]). */
+    val videoCodec: VideoCodec = VideoCodec.H264,
     val countdownSeconds: Int = 3,
     /** Whether the floating record button should be on screen. */
     val floatingButton: Boolean = false,

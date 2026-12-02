@@ -698,6 +698,19 @@ fun ExportPanel(
                 FilterChip(selected = settings.quality == q, onClick = { onChange(settings.copy(quality = q)) }, label = { Text(stringResource(exportQualityLabel(q))) })
             }
         }
+        val codecs = rememberExportCodecs()
+        if (codecs.size > 1) {
+            Text(stringResource(R.string.export_codec), style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                codecs.forEach { c ->
+                    FilterChip(selected = settings.videoCodec == c, onClick = { onChange(settings.copy(videoCodec = c)) }, label = { Text(c.label) })
+                }
+            }
+            Text(
+                stringResource(codecHint(settings.videoCodec)),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
     Button(onClick = { onExport(false) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Text(stringResource(R.string.action_export))

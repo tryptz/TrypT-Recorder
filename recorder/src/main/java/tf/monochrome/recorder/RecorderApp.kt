@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import tf.monochrome.recorder.capture.EncoderFit
 import tf.monochrome.recorder.editor.store.ProjectStore
 import tf.monochrome.recorder.media.RecordingsRepository
 import tf.monochrome.recorder.media.StorageSweep
@@ -38,6 +39,9 @@ class RecorderApp : Application() {
         recordings = RecordingsRepository(this)
         createChannels()
         appScope.launch(Dispatchers.IO) { StorageSweep.run(this@RecorderApp, startedAtMs) }
+        // List the video encoders once, off main, so Settings and the export
+        // sheet can show the codecs at once and a recording starts no slower.
+        appScope.launch(Dispatchers.IO) { EncoderFit.availableCodecs(realtime = true) }
     }
 
     override fun onTrimMemory(level: Int) {

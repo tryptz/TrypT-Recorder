@@ -169,6 +169,7 @@ fun RecordScreen(onEdit: (Uri) -> Unit, modifier: Modifier = Modifier) {
                     stringResource(resolutionLabel(settings.resolution)),
                     settings.frameRate,
                     stringResource(qualityLabel(settings.quality)),
+                    settings.videoCodec.label,
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -1,5 +1,6 @@
 package tf.monochrome.recorder.capture
 
+import tf.monochrome.recorder.media.VideoCodec
 import tf.monochrome.recorder.settings.QualityPreset
 import tf.monochrome.recorder.settings.ResolutionPreset
 import kotlin.math.max
@@ -75,10 +76,11 @@ object CapturePlanner {
 
     /**
      * Bits per pixel per frame, capped. The debug recorder's 0.08 is the
-     * Medium preset; it is plenty for UI content at native resolution.
+     * Medium preset; it is plenty for UI content at native resolution. H.265
+     * and AV1 get their share of that ([VideoCodec.bitrateFactor]).
      */
-    fun bitrate(width: Int, height: Int, fps: Int, quality: QualityPreset): Int =
-        (width.toLong() * height * fps * quality.bitsPerPixel)
+    fun bitrate(width: Int, height: Int, fps: Int, quality: QualityPreset, codec: VideoCodec = VideoCodec.H264): Int =
+        (width.toLong() * height * fps * quality.bitsPerPixel * codec.bitrateFactor)
             .toLong()
             .coerceIn(1_000_000L, 60_000_000L)
             .toInt()
@@ -105,7 +107,7 @@ object CapturePlanner {
      * (144, 120, 90, 60, 30), each again from full size. Below 720p only 30
      * fps is tried — the last resort every encoder manages.
      */
-    fun fallbacks(plan: VideoPlan, quality: QualityPreset): List<VideoPlan> {
+    fun fallbacks(plan: VideoPlan, quality: QualityPreset, codec: VideoCodec = VideoCodec.H264): List<VideoPlan> {
         val short = min(plan.width, plan.height)
         val smaller = FALLBACK_SHORT_SIDES.filter { it < short }.map { capShortSide(plan.width, plan.height, it) }
         val full = plan.width to plan.height
@@ -117,6 +119,6 @@ object CapturePlanner {
         return candidates
             .distinct()
             .filterNot { (w, h, fps) -> w == plan.width && h == plan.height && fps == plan.fps }
-            .map { (w, h, fps) -> VideoPlan(w, h, fps, bitrate(w, h, fps, quality)) }
+            .map { (w, h, fps) -> VideoPlan(w, h, fps, bitrate(w, h, fps, quality, codec)) }
     }
 }

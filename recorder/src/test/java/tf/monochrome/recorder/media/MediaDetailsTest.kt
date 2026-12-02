@@ -37,6 +37,60 @@ class MediaDetailsTest {
     }
 
     @Test
+    fun `H265 profile and level from Annex-B VPS, SPS and PPS, as MediaExtractor gives them`() {
+        // The VPS first (type 32), then the SPS (type 33): 42 01 header, 01 ids,
+        // 01 = Main tier, Main profile; flags 60 00 00 00 and 90 00 00 00 00 00
+        // with the 03 bytes an encoder inserts after two zeros; 5D = level 3.1.
+        val vps = intArrayOf(0, 0, 0, 1, 0x40, 0x01, 0x0C, 0x01, 0xFF, 0xFF, 0x01, 0x60, 0, 0, 3, 0, 0x90, 0, 0, 3, 0, 0, 3, 0, 0x5D)
+        val sps = intArrayOf(0, 0, 0, 1, 0x42, 0x01, 0x01, 0x01, 0x60, 0, 0, 3, 0, 0x90, 0, 0, 3, 0, 0, 3, 0, 0x5D, 0xA0, 0x02)
+        val pps = intArrayOf(0, 0, 0, 1, 0x44, 0x01, 0xC1, 0x72)
+        val csd = bytes(*(vps + sps + pps))
+        assertEquals(Triple(1, 0, 93), Codecs.hevcProfileLevel(csd))
+        assertEquals("Main" to "3.1", Codecs.profileLevel("video/hevc", csd))
+        // Main 10, High tier (0x22), level 5.1 (153 = 0x99).
+        val high = bytes(0, 0, 1, 0x42, 0x01, 0x01, 0x22, 0x20, 0, 0, 3, 0, 0x90, 0, 0, 3, 0, 0, 3, 0, 0x99)
+        assertEquals(Triple(2, 1, 153), Codecs.hevcProfileLevel(high))
+        assertEquals("Main 10" to "5.1 High tier", Codecs.profileLevel("video/hevc", high))
+    }
+
+    @Test
+    fun `H265 profile and level from an hvcC record`() {
+        // version 1, Main profile, compatibility 60 00 00 00, constraints 90 00…, level 4.1 (123).
+        val hvcc = bytes(1, 0x01, 0x60, 0, 0, 0, 0x90, 0, 0, 0, 0, 0, 123, 0xF0, 0)
+        assertEquals(Triple(1, 0, 123), Codecs.hevcProfileLevel(hvcc))
+        assertEquals("4.1", Codecs.hevcLevel(123, 0))
+        assertEquals("4", Codecs.hevcLevel(120, 0))
+        assertEquals("6.2", Codecs.hevcLevel(186, 0))
+    }
+
+    @Test
+    fun `no H265 SPS, or a cut-off one, no profile`() {
+        assertNull(Codecs.hevcProfileLevel(bytes(0, 0, 0, 1, 0x44, 0x01, 0xC1, 0x72))) // a PPS alone
+        assertNull(Codecs.hevcProfileLevel(bytes(0, 0, 0, 1, 0x42, 0x01, 0x01, 0x01, 0x60))) // SPS cut short
+        assertNull(Codecs.hevcProfileLevel(ByteArray(0)))
+    }
+
+    @Test
+    fun `AV1 profile and level from the av1C record`() {
+        // 81 = marker + version 1; 0x08 = Main profile, level index 8 (4.0); tier bit clear.
+        val main = bytes(0x81, 0x08, 0x0C, 0x00)
+        assertEquals(Triple(0, 0, 8), Codecs.av1ProfileLevel(main))
+        assertEquals("Main" to "4.0", Codecs.profileLevel("video/av01", main))
+        // High profile (1 << 5), level index 13 (5.1), High tier.
+        val high = bytes(0x81, 0x20 or 13, 0x80, 0x00)
+        assertEquals("High" to "5.1 High tier", Codecs.profileLevel("video/av01", high))
+        assertEquals("Max", Codecs.av1Level(31, 0))
+        assertNull(Codecs.av1ProfileLevel(bytes(0x0A, 0x0B, 0, 0))) // not an av1C (OBUs)
+        assertNull(Codecs.av1ProfileLevel(bytes(0x81, 0x08)))
+    }
+
+    @Test
+    fun `profile and level only for codecs it knows`() {
+        assertEquals("High" to "5.2", Codecs.profileLevel("video/avc", bytes(0, 0, 0, 1, 0x67, 0x64, 0x00, 0x34)))
+        assertNull(Codecs.profileLevel("video/x-vnd.on2.vp9", bytes(0x81, 0x08, 0x0C, 0x00)))
+    }
+
+    @Test
     fun `AAC object type from the AudioSpecificConfig`() {
         // 0x11 0x90: object type 2 (LC), 48 kHz, stereo — what the recorder writes.
         assertEquals(2, Codecs.aacObjectType(bytes(0x11, 0x90)))

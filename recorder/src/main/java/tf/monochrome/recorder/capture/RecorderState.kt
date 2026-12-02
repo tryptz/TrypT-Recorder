@@ -3,6 +3,7 @@ package tf.monochrome.recorder.capture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import tf.monochrome.recorder.media.VideoCodec
 
 /** Where a recording is in its life. Times are SystemClock.elapsedRealtime() millis. */
 sealed interface CaptureStatus {
@@ -39,6 +40,10 @@ data class SavedRecording(
     val relativePath: String,
     /** AAC bitrate the recording's sound was encoded at, kbps; 0 for none (or not a recording). */
     val audioKbps: Int = 0,
+    /** The codec the picture was written in; null if not a recording just made. */
+    val videoCodec: VideoCodec? = null,
+    /** The codec the settings asked for, when the phone could not record it and [videoCodec] is the next one down. */
+    val codecWanted: VideoCodec? = null,
 )
 
 /**

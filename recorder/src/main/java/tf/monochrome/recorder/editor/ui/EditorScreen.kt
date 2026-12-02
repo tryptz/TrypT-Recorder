@@ -160,7 +160,8 @@ fun EditorScreen(projectId: String, onClose: () -> Unit) {
 
     var tool by rememberSaveable { mutableStateOf(Tool.NONE) }
     var zoom by rememberSaveable { mutableFloatStateOf(48f) }
-    var exportSettings by remember { mutableStateOf(ExportSettings()) }
+    // Exports start in the codec recordings are made in.
+    var exportSettings by remember { mutableStateOf(ExportSettings(videoCodec = RecorderApp.instance.settings.current.videoCodec)) }
     var exportSheet by rememberSaveable { mutableStateOf(false) }
     var dockTab by rememberSaveable { mutableStateOf(DockTab.EDIT) }
     var cropRatio by rememberSaveable { mutableStateOf(CropRatio.FREE) }

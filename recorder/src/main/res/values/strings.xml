@@ -14,7 +14,9 @@
     <string name="notif_paused">Paused</string>
     <string name="notif_saving">Saving…</string>
     <string name="notif_saved_title">Recording saved</string>
-    <string name="notif_saved_text">%1$s · %2$d kbps stereo audio</string>
+    <string name="notif_saved_text">%1$s · %2$s · %3$d kbps stereo audio</string>
+    <string name="notif_saved_text_silent">%1$s · %2$s</string>
+    <string name="notif_saved_codec_fallback">%1$s (this phone cannot record %2$s)</string>
     <string name="action_record">Record</string>
     <string name="action_hide_button">Hide button</string>
     <string name="action_cancel">Cancel</string>
@@ -62,7 +64,7 @@
 
     <!-- Record screen -->
     <string name="record_tap_to_start">Tap to record your screen</string>
-    <string name="record_video_summary">%1$s · %2$d fps · %3$s quality</string>
+    <string name="record_video_summary">%1$s · %2$d fps · %3$s quality · %4$s</string>
     <string name="floating_button">Floating record button</string>
     <string name="floating_button_hint">A button over every app: tap to record, tap again for pause and stop. Drag it anywhere.</string>
     <string name="last_recording">Last recording</string>
@@ -80,6 +82,9 @@
     <string name="settings_resolution">Resolution</string>
     <string name="settings_frame_rate">Frame rate</string>
     <string name="settings_quality">Quality</string>
+    <string name="settings_video_codec">Video codec</string>
+    <string name="settings_video_codec_hint">H.265 and AV1 need fewer bits for the same picture, so the same quality makes a smaller file, but not every player, editor or website takes them. H.264 plays everywhere.</string>
+    <string name="settings_video_codec_missing">This phone cannot record %1$s: recording needs a hardware encoder for it, and AV1 also needs Android 14.</string>
     <string name="settings_video_hint">Frame rate is capped by the screen’s fastest refresh (165 fps needs a 165 Hz screen), and the screen only sends new frames while something moves. If this phone’s encoder cannot manage a choice, the recorder lowers resolution first, down to 720p, and only then frame rate.</string>
     <string name="settings_audio">Audio</string>
     <string name="settings_audio_source">Audio source</string>
@@ -290,6 +295,10 @@
     <string name="export_quality_hint_low">Smaller file, softer picture</string>
     <string name="export_quality_hint_standard">Balanced</string>
     <string name="export_quality_hint_high">Sharpest picture, larger file</string>
+    <string name="export_codec">Codec</string>
+    <string name="export_codec_hint_h264">Plays everywhere</string>
+    <string name="export_codec_hint_h265">Smaller file, plays on most</string>
+    <string name="export_codec_hint_av1">Smallest file, newer players only</string>
     <string name="dock_edit">Edit</string>
     <string name="dock_audio">Audio</string>
     <string name="dock_text">Text</string>

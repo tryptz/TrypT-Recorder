@@ -19,6 +19,7 @@ import tf.monochrome.recorder.editor.model.TextPosition
 import tf.monochrome.recorder.editor.model.TimelineRate
 import tf.monochrome.recorder.editor.model.assignLanes
 import tf.monochrome.recorder.editor.model.durationUs
+import tf.monochrome.recorder.media.VideoCodec
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -64,6 +65,8 @@ data class ExportSettings(
     val frameRate: TimelineRate? = null,
     /** With a [frameRate]: make the frames between source frames from their motion, rather than repeat the nearest. */
     val opticalFlow: Boolean = true,
+    /** The picture's codec. A GIF's intermediate video is always H.264. */
+    val videoCodec: VideoCodec = VideoCodec.H264,
 )
 
 /** A video export at a fixed [numerator] / [denominator] frames a second; see [FrameRetimer]. */
@@ -157,6 +160,11 @@ data class ExportPlan(
     val frameRate: PlannedFrameRate? = null,
     val overlays: List<OverlayClip> = emptyList(),
     val mixer: Mixer? = null,
+    /**
+     * Asked of Media3, which writes the next one down ([VideoCodec.fallbacks])
+     * if the phone has no encoder for it. Irrelevant to a sound-only export.
+     */
+    val videoCodec: VideoCodec = VideoCodec.H264,
 ) {
     val hasAudio: Boolean get() = primaryHasAudio || lanes.isNotEmpty()
 }
@@ -279,6 +287,9 @@ object ExportPlanner {
         }
 
         val gif = mode == ExportMode.GIF
+        // A GIF's video is decoded straight back into the GIF: a smaller file
+        // gains nothing there, and H.264 decodes fastest on every phone.
+        val codec = if (gif) VideoCodec.H264 else settings.videoCodec
         val frameRate = settings.frameRate?.takeUnless { gif }
             ?.let { PlannedFrameRate(it.numerator, it.denominator, settings.opticalFlow) }
         val first = project.clips.first().source
@@ -329,12 +340,14 @@ object ExportPlanner {
                 videoBitrate = bitrate(
                     w, h, if (gif) ExportQuality.HIGH else settings.quality,
                     frameRate?.fps ?: outputFrameRate(project),
+                    codec,
                 ),
                 audioBitrate = AUDIO_BITRATE,
                 gifFrameRate = if (gif) settings.gifFrameRate.fps else null,
                 frameRate = frameRate,
                 overlays = visibleOverlays(project.overlays, total),
                 mixer = project.mixer.takeIf { keepClipAudio && (primaryHasAudio || lanes.isNotEmpty()) },
+                videoCodec = codec,
             ),
         )
     }
@@ -440,9 +453,12 @@ object ExportPlanner {
         project.clips.maxOfOrNull { c -> (if (c.source.frameRate > 0f) c.source.frameRate else NOMINAL_FPS) * c.timing.peakRate }
             ?.coerceIn(24f, MAX_FPS) ?: NOMINAL_FPS
 
-    /** Sized for the frame rate actually exported, so a 165 fps recording keeps the bits it needs. */
-    fun bitrate(w: Int, h: Int, quality: ExportQuality, fps: Float): Int =
-        (w.toLong() * h * fps * quality.bitsPerPixel).toLong().coerceIn(1_000_000L, 50_000_000L).toInt()
+    /**
+     * Sized for the frame rate actually exported, so a 165 fps recording keeps
+     * the bits it needs; H.265 and AV1 get their share ([VideoCodec.bitrateFactor]).
+     */
+    fun bitrate(w: Int, h: Int, quality: ExportQuality, fps: Float, codec: VideoCodec = VideoCodec.H264): Int =
+        (w.toLong() * h * fps * quality.bitsPerPixel * codec.bitrateFactor).toLong().coerceIn(1_000_000L, 50_000_000L).toInt()
 
     /** One 16-bit sample times [gain], saturating rather than wrapping. */
     fun scaleSample(sample: Short, gain: Float): Short =

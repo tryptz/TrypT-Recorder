@@ -63,15 +63,15 @@ object MediaInspector {
                 val csd0 = csd0(f)
                 if (video == null && mime.startsWith("video/")) {
                     val scan = scan(ex, i, keepTimes = true)
-                    val avc = if (mime == MediaFormat.MIMETYPE_VIDEO_AVC) csd0?.let(Codecs::avcProfileLevel) else null
+                    val profileLevel = csd0?.let { Codecs.profileLevel(mime, it) }
                     var w = f.getIntOrZero(MediaFormat.KEY_WIDTH)
                     var h = f.getIntOrZero(MediaFormat.KEY_HEIGHT)
                     if (f.getIntOrZero(MediaFormat.KEY_ROTATION) % 180 != 0) w = h.also { h = w }
                     val frames = if (scan.complete) scan.samples else frameCount(context, uri) ?: scan.samples
                     video = VideoDetails(
                         codec = Codecs.video(mime),
-                        profile = avc?.let { Codecs.avcProfile(it.first, it.second) },
-                        level = avc?.let { Codecs.avcLevel(it.third) },
+                        profile = profileLevel?.first,
+                        level = profileLevel?.second,
                         width = w,
                         height = h,
                         peakFps = FrameTiming.peakFrameRate(scan.times, scan.timeCount),

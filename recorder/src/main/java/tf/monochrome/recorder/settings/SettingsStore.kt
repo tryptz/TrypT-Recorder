@@ -36,6 +36,7 @@ class SettingsStore(context: Context) {
             putString(K_RES, next.resolution.name)
             putInt(K_FPS, next.frameRate)
             putString(K_QUALITY, next.quality.name)
+            putString(K_CODEC, next.videoCodec.name)
             putInt(K_COUNTDOWN, next.countdownSeconds)
             putBoolean(K_BUTTON, next.floatingButton)
             putBoolean(K_HIDE, next.hideButtonWhileRecording)
@@ -50,6 +51,7 @@ class SettingsStore(context: Context) {
             resolution = enumOr(prefs.getString(K_RES, null), d.resolution),
             frameRate = prefs.getInt(K_FPS, d.frameRate),
             quality = enumOr(prefs.getString(K_QUALITY, null), d.quality),
+            videoCodec = enumOr(prefs.getString(K_CODEC, null), d.videoCodec),
             countdownSeconds = prefs.getInt(K_COUNTDOWN, d.countdownSeconds),
             floatingButton = prefs.getBoolean(K_BUTTON, d.floatingButton),
             hideButtonWhileRecording = prefs.getBoolean(K_HIDE, d.hideButtonWhileRecording),
@@ -66,6 +68,7 @@ class SettingsStore(context: Context) {
         const val K_RES = "resolution"
         const val K_FPS = "frame_rate"
         const val K_QUALITY = "quality"
+        const val K_CODEC = "video_codec"
         const val K_COUNTDOWN = "countdown"
         const val K_BUTTON = "floating_button"
         const val K_EDIT_READY = "edit_ready"

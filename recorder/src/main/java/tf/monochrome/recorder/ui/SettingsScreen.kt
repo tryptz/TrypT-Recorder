@@ -32,7 +32,9 @@ import kotlinx.coroutines.withContext
 import tf.monochrome.recorder.CrashLog
 import tf.monochrome.recorder.R
 import tf.monochrome.recorder.RecorderApp
+import tf.monochrome.recorder.capture.EncoderFit
 import tf.monochrome.recorder.media.MediaStoreFile
+import tf.monochrome.recorder.media.VideoCodec
 import tf.monochrome.recorder.settings.AudioSource
 import tf.monochrome.recorder.settings.QualityPreset
 import tf.monochrome.recorder.settings.RecorderSettings
@@ -69,6 +71,29 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                 selected = s.quality,
                 label = { stringResource(qualityLabel(it)) },
                 onSelect = { q -> store.update { it.copy(quality = q) } },
+            )
+            // Only what this phone can record; the list is read once, off main, at app start.
+            val codecs by produceState(EncoderFit.availableCodecsIfListed(realtime = true)) {
+                value = withContext(Dispatchers.IO) { EncoderFit.availableCodecs(realtime = true) }
+            }
+            ChoiceRow(
+                title = stringResource(R.string.settings_video_codec),
+                options = codecs ?: VideoCodec.entries,
+                selected = s.videoCodec,
+                label = { it.label },
+                onSelect = { c -> store.update { it.copy(videoCodec = c) } },
+            )
+            val missing = codecs?.let { have -> VideoCodec.entries.filterNot { it in have } }.orEmpty()
+            Text(
+                buildString {
+                    append(stringResource(R.string.settings_video_codec_hint))
+                    if (missing.isNotEmpty()) {
+                        append("\n\n").append(stringResource(R.string.settings_video_codec_missing, missing.joinToString(", ") { it.label }))
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
             )
             Text(
                 stringResource(R.string.settings_video_hint),
