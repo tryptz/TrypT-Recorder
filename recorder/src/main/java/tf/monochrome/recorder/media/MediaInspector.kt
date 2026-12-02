@@ -1,5 +1,6 @@
 package tf.monochrome.recorder.media
 
+import android.content.ContentResolver
 import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -8,8 +9,11 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Reads a file's real technical details back out of it: codec, profile and
@@ -25,11 +29,61 @@ object MediaInspector {
     /** Frame timestamps kept for the peak-rate estimate: about 40 min at 165 fps. */
     private const val MAX_TIMES = 400_000
 
-    suspend fun inspect(context: Context, uri: Uri): MediaDetails? = withContext(Dispatchers.IO) {
+    /** One state of one file: where it is, how big, and when it was last written if its provider says. */
+    private data class Stamp(val uri: String, val size: Long, val modified: Long)
+
+    /**
+     * A file is read once and its details kept (the last 32). Reading walks
+     * every sample of each track — seconds of disk on a long recording — and
+     * it used to start over each time the Record page, or a Details sheet,
+     * came back on screen; left half-way, it ran to the end and was thrown
+     * away. Now the read belongs to the app, not the screen that asked.
+     */
+    private val read = KeyedOnce<Stamp, MediaDetails>(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+
+    suspend fun inspect(context: Context, uri: Uri): MediaDetails? {
+        val app = context.applicationContext
+        val stamp = withContext(Dispatchers.IO) { stamp(app, uri) }
+        // Size unknown: nothing to tell one state of the file from another by, so read it afresh.
+        if (stamp.size <= 0) return withContext(Dispatchers.IO) { inspectOrNull(app, uri) }
+        return read.get(stamp) { inspectOrNull(app, uri) }
+    }
+
+    private fun inspectOrNull(context: Context, uri: Uri): MediaDetails? =
         runCatching { inspectNow(context, uri) }
             .onFailure { Log.w(TAG, "cannot inspect $uri", it) }
             .getOrNull()
+
+    /**
+     * Size and, where the provider has the column, the time of the last
+     * write: a file written again under the same address is read again.
+     */
+    private fun stamp(context: Context, uri: Uri): Stamp {
+        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            val file = uri.path?.let(::File)
+            return Stamp(uri.toString(), file?.length() ?: 0L, file?.lastModified() ?: 0L)
+        }
+        var size = 0L
+        var modified = 0L
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (!c.moveToFirst()) return@use
+                val sizeAt = c.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeAt >= 0 && !c.isNull(sizeAt)) size = c.getLong(sizeAt)
+                for (column in MODIFIED_COLUMNS) {
+                    val at = c.getColumnIndex(column)
+                    if (at >= 0 && !c.isNull(at)) {
+                        modified = c.getLong(at)
+                        break
+                    }
+                }
+            }
+        }
+        return Stamp(uri.toString(), size, modified)
     }
+
+    /** MediaStore's and the Storage Access Framework's names for the time of the last write. */
+    private val MODIFIED_COLUMNS = arrayOf("date_modified", "last_modified")
 
     private class Scan(val bytes: Long, val samples: Long, val firstUs: Long, val lastUs: Long, val complete: Boolean, val times: LongArray, val timeCount: Int)
 

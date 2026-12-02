@@ -32,8 +32,14 @@ import kotlinx.coroutines.withContext
  * frame again for every request that rounded differently.
  */
 object Thumbnails {
+    /** [frame] rounds its time down to this: one picture serves a quarter second of a clip. */
+    const val BUCKET_US = 250_000L
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val decode = Dispatchers.IO.limitedParallelism(1)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val libraryLoads = Dispatchers.IO.limitedParallelism(4)
     private val housekeeping = CoroutineScope(SupervisorJob() + decode)
 
     private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
@@ -58,7 +64,7 @@ object Thumbnails {
     suspend fun frame(context: Context, uri: String, timeUs: Long, heightPx: Int): Bitmap? {
         if (isStill(context, uri)) return still(context, uri, heightPx)
         // Rounded to a quarter second for the quick look-up before the decode thread.
-        val bucket = timeUs / 250_000 * 250_000
+        val bucket = timeUs / BUCKET_US * BUCKET_US
         val quickKey = "$uri@$bucket@$heightPx"
         syncKeys.get(quickKey)?.let { key -> cache.get(key)?.let { return it } }
         return withContext(decode) {
@@ -142,12 +148,24 @@ object Thumbnails {
         return Source(r, extractor, aspect)
     }
 
-    /** MediaStore's own thumbnail; cheap, and cached by the system too. */
+    /** [library]'s thumbnail if it is in memory already; never loads. Safe on the main thread. */
+    fun cachedLibrary(uri: Uri, size: Size): Bitmap? = cache.get(libraryKey(uri, size))
+
+    private fun libraryKey(uri: Uri, size: Size) = "lib:$uri@${size.width}"
+
+    /**
+     * MediaStore's own thumbnail; cheap, and cached by the system too. At
+     * most four at a time: a fling through a long library asked for every
+     * row it passed at once, each on a thread of its own, and all of them
+     * finished though their rows were long gone. A row that leaves before
+     * its turn is never loaded.
+     */
     suspend fun library(context: Context, uri: Uri, size: Size): Bitmap? {
-        val key = "lib:$uri@${size.width}"
+        val key = libraryKey(uri, size)
         cache.get(key)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.loadThumbnail(uri, size, null) }.getOrNull()?.also { cache.put(key, it) }
+        return withContext(libraryLoads) {
+            cache.get(key)
+                ?: runCatching { context.contentResolver.loadThumbnail(uri, size, null) }.getOrNull()?.also { cache.put(key, it) }
         }
     }
 

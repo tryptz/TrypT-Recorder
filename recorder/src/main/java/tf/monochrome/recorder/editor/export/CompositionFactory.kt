@@ -367,7 +367,11 @@ object CompositionFactory {
                     FrameRetimer.holdGapUs(media.timing.lowestRate),
                 )
             }
-            out += finishingEffects(v, music)
+            out += finishingEffects(
+                v, music,
+                fromUs = media.timelineStartUs - TITLE_MARGIN_US,
+                toUs = media.timelineStartUs + media.durationUs + TITLE_MARGIN_US,
+            )
         }
         return out
     }
@@ -391,12 +395,34 @@ object CompositionFactory {
         if (saturation != 0f) add(HslAdjustment.Builder().adjustSaturation((saturation * 100f).coerceIn(-100f, 100f)).build())
     }
 
-    private fun finishingEffects(v: PlannedVisuals, music: MusicLinkTimeline?): List<Effect> = buildList {
+    /**
+     * What is drawn over the finished picture between [fromUs] and [toUs] of
+     * the timeline — the stretch these effects will be handed frames from.
+     */
+    private fun finishingEffects(
+        v: PlannedVisuals, music: MusicLinkTimeline?,
+        fromUs: Long = Long.MIN_VALUE, toUs: Long = Long.MAX_VALUE,
+    ): List<Effect> = buildList {
         music?.takeIf { it.hasLinks }?.let { add(MusicGrade(it, v.brightness, v.contrast, v.saturation)) }
         // Over the graded picture and under the grain, so grain lies over the spectrum as over the rest.
         v.visualizer?.let { add(MusicVisualizer(it, music?.spectrum)) }
         v.grain?.let { add(FilmGrain(it)) }
         if (v.fadeInUs > 0 || v.fadeOutUs > 0) add(FadeToBlack(v.fadeInUs, v.fadeOutUs, v.totalUs))
-        if (v.texts.isNotEmpty()) add(OverlayEffect(v.texts.map { TimedText(it) }))
+        // One overlay per set of titles that never share a moment, and only
+        // the titles that can show in this stretch; no more than Media3
+        // takes in one effect, the rest in another drawn over it.
+        ExportPlanner.textSlots(v.texts, fromUs, toUs).chunked(MAX_OVERLAYS).forEach { slots ->
+            add(OverlayEffect(slots.map { TimedTexts(it) }))
+        }
     }
+
+    /** OverlayShaderProgram refuses more (checked in the 1.10.1 sources: MAX_OVERLAY_SAMPLERS). */
+    private const val MAX_OVERLAYS = 15
+
+    /**
+     * How far outside a clip's own stretch of the timeline its titles are
+     * still taken: its frames carry timeline times, and none falls outside
+     * by anything like this.
+     */
+    private const val TITLE_MARGIN_US = 1_000_000L
 }

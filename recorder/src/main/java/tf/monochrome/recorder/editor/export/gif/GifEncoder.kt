@@ -31,6 +31,15 @@ class GifEncoder(
 
     /** The picture as it stands after the frames so far: 0xRRGGBB per pixel. */
     private val shown = IntArray(width * height)
+
+    /**
+     * The frame before, as it came in: 0xRRGGBB per pixel. A pixel's palette
+     * colour depends only on its own colour and position, so one that came in
+     * the same as last time comes out as what is already [shown] — it is
+     * left transparent without being looked up again. Most of a screen
+     * recording's pixels, most of the time.
+     */
+    private val last = IntArray(width * height)
     private val indices = ByteArray(width * height)
     private val lzw = LzwEncoder(palette.tableBits)
 
@@ -72,6 +81,7 @@ class GifEncoder(
         require(argb.size >= width * height)
         val first = !hasPending && frameCount == 0
         val transparent = palette.transparentIndex
+        val transparentByte = transparent.toByte()
         var minX = width
         var minY = height
         var maxX = -1
@@ -80,7 +90,13 @@ class GifEncoder(
             val row = y * width
             for (x in 0 until width) {
                 val at = row + x
-                val i = palette.indexFor(argb[at] and 0xFFFFFF, x, y)
+                val rgb = argb[at] and 0xFFFFFF
+                if (!first && rgb == last[at]) {
+                    indices[at] = transparentByte
+                    continue
+                }
+                last[at] = rgb
+                val i = palette.indexFor(rgb, x, y)
                 val c = palette.colors[i]
                 val index = if (!first && c == shown[at]) {
                     transparent

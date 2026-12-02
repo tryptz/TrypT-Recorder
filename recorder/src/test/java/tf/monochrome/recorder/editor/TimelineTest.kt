@@ -34,6 +34,31 @@ import tf.monochrome.recorder.editor.model.updateText
 
 class TimelineTest {
     @Test
+    fun `an edit hands back the very lists and clips it did not touch`() {
+        // The editor's timeline is skipped, not rebuilt, while the lists it
+        // draws are the same objects — so an edit to one thing must not copy
+        // the others, however harmless a defensive copy looks.
+        val p = project(video("a", 10), video("b", 5)).addAudio(music("m", 20), 0).addText("Hi", 0)
+        val clip = p.clips[0].id
+        val volume = p.setClipVolume(clip, 0.5f)
+        assertSame(p.audio, volume.audio)
+        assertSame(p.texts, volume.texts)
+        assertSame(p.overlays, volume.overlays)
+        assertSame(p.markers, volume.markers)
+        assertSame(p.clips[1], volume.clips[1])
+        val moved = p.moveAudio(p.audio[0].id, 2 * SEC)
+        assertSame(p.clips, moved.clips)
+        assertSame(p.texts, moved.texts)
+        val text = p.updateText(p.texts[0].id) { it.copy(text = "Ho") }
+        assertSame(p.clips, text.clips)
+        assertSame(p.audio, text.audio)
+        // A look, canvas or mixer change is a copy of the project around them.
+        val look = p.copy(look = p.look.copy(brightness = 0.25f))
+        assertSame(p.clips, look.clips)
+        assertSame(p.audio, look.audio)
+    }
+
+    @Test
     fun `clips play back to back`() {
         val p = project(video("a", 10), video("b", 5))
         assertEquals(15 * SEC, p.durationUs)

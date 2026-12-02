@@ -41,7 +41,9 @@ internal fun shownParams(defs: List<ParamDef>): List<Int> = defs.indices.filterN
  * The `when` is intentionally exhaustive (no `else`): adding a new [SnapinType]
  * without a branch here is a compile error rather than a silently-empty editor.
  */
-internal fun getParamDefs(type: SnapinType): List<ParamDef> = when (type) {
+internal fun getParamDefs(type: SnapinType): List<ParamDef> = PARAM_DEFS.getValue(type)
+
+private fun buildParamDefs(type: SnapinType): List<ParamDef> = when (type) {
     SnapinType.GAIN -> listOf(
         ParamDef("Gain", -100f, 24f, 0f, "dB")
     )
@@ -343,6 +345,13 @@ internal fun getParamDefs(type: SnapinType): List<ParamDef> = when (type) {
 }
 
 /** Format a parameter value for display; integer-style for stepped params. */
+/**
+ * One list per type, built once: an effect's card and its graph ask on every
+ * redraw, and the 10-band EQ's is 51 entries with their names put together.
+ * Declared after [buildParamDefs] so everything that needs is in place.
+ */
+private val PARAM_DEFS: Map<SnapinType, List<ParamDef>> = SnapinType.entries.associateWith(::buildParamDefs)
+
 internal fun formatParamValue(value: Float, def: ParamDef): String {
     val formatted = when {
         def.steps != null -> "%.0f".format(value)

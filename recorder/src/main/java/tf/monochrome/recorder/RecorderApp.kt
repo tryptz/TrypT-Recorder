@@ -36,7 +36,7 @@ class RecorderApp : Application() {
         CrashLog.install(this)
         settings = SettingsStore(this)
         projects = ProjectStore(this)
-        recordings = RecordingsRepository(this)
+        recordings = RecordingsRepository(this, appScope)
         createChannels()
         appScope.launch(Dispatchers.IO) { StorageSweep.run(this@RecorderApp, startedAtMs) }
         // List the video encoders once, off main, so Settings and the export

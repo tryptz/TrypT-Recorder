@@ -76,6 +76,39 @@ class GifEncoderTest {
     }
 
     @Test
+    fun `every frame of a changing picture comes back as its pixels quantize`() {
+        // The encoder passes over a pixel that came in the same as in the
+        // frame before. Whatever it passes over, what a viewer sees after
+        // each frame must be that frame, pixel for pixel in palette colours —
+        // also where a pixel changed to another shade of the same entry,
+        // changed back, or sits beside ones that did.
+        val w = 24
+        val h = 18
+        val random = Random(21)
+        val colours = intArrayOf(red, blue, grey, white)
+        fun shade(c: Int) = c + random.nextInt(3) * 0x010101 // within the snap distance of its entry
+        var picture = IntArray(w * h) { shade(colours[random.nextInt(4)]) }
+        val frames = mutableListOf<IntArray>()
+        repeat(30) { k ->
+            val before = picture
+            picture = picture.copyOf()
+            // A few pixels, a run, or nearly all of them; then one that is
+            // sure to differ from the frame before, so no frame is merged away.
+            val changes = when (k % 3) { 0 -> 3; 1 -> w; else -> w * h * 3 / 4 }
+            repeat(changes) { picture[random.nextInt(w * h)] = shade(colours[random.nextInt(4)]) }
+            val sure = k % (w * h)
+            picture[sure] = colours[(colours.indexOf(flat.colors[flat.indexFor(before[sure], 0, 0)]) + 1) % 4]
+            frames += picture
+        }
+        val gif = decode(encode(w, h, flat, *frames.map { it to 4 }.toTypedArray()))
+        assertEquals(frames.size, gif.frames.size)
+        frames.forEachIndexed { k, frame ->
+            val expected = IntArray(w * h) { flat.colors[flat.indexFor(frame[it], it % w, it / w)] }
+            assertArrayEquals("frame $k", expected, gif.frames[k].pixels)
+        }
+    }
+
+    @Test
     fun `loops forever`() {
         // A NETSCAPE2.0 loop count of 0 means forever.
         assertEquals(0, decode(encode(4, 4, flat, fill(4, 4, red) to 10)).loopCount)

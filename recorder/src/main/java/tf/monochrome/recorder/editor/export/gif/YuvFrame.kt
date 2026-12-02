@@ -42,27 +42,59 @@ class YuvFrame {
         val w = width
         val h = height
         val outW = outputWidth(rotation)
+        // Everything the loop reads, taken out of the fields once.
+        val yPlane = y
+        val uPlane = u
+        val vPlane = v
+        val yStep = yPixelStride
+        val uvStep = uvPixelStride
         val yScale = colors.yScale
         val yOffset = colors.yOffset
+        val crToR = colors.crToR
+        val cbToG = colors.cbToG
+        val crToG = colors.crToG
+        val cbToB = colors.cbToB
+        // Along a source row the output index moves by a fixed step, whatever
+        // the turn: worked out per row, not per pixel.
+        val outStep = when (rotation) {
+            90 -> outW
+            180 -> -1
+            270 -> -outW
+            else -> 1
+        }
         for (row in 0 until h) {
-            val yRow = (top + row) * yRowStride
+            var at = when (rotation) {
+                90 -> h - 1 - row
+                180 -> (h - 1 - row) * outW + (w - 1)
+                270 -> (w - 1) * outW + row
+                else -> row * outW
+            }
+            var yAt = (top + row) * yRowStride + left * yStep
             val uvRow = ((top + row) / 2) * uvRowStride
+            // Two pixels side by side share one chroma sample: its part of
+            // each colour is worked out once for the pair.
+            var chroma = -1
+            var rAdd = 0
+            var gSub = 0
+            var bAdd = 0
             for (col in 0 until w) {
-                val luma = (y[yRow + (left + col) * yPixelStride].toInt() and 0xFF) - yOffset
-                val uvAt = uvRow + ((left + col) / 2) * uvPixelStride
-                val cb = (u[uvAt].toInt() and 0xFF) - 128
-                val cr = (v[uvAt].toInt() and 0xFF) - 128
-                val l = luma * yScale + HALF
-                val r = clamp((l + colors.crToR * cr) shr SHIFT)
-                val g = clamp((l - colors.cbToG * cb - colors.crToG * cr) shr SHIFT)
-                val b = clamp((l + colors.cbToB * cb) shr SHIFT)
-                val at = when (rotation) {
-                    90 -> col * outW + (h - 1 - row)
-                    180 -> (h - 1 - row) * outW + (w - 1 - col)
-                    270 -> (w - 1 - col) * outW + row
-                    else -> row * outW + col
+                val c = (left + col) / 2
+                if (c != chroma) {
+                    chroma = c
+                    val uvAt = uvRow + c * uvStep
+                    val cb = (uPlane[uvAt].toInt() and 0xFF) - 128
+                    val cr = (vPlane[uvAt].toInt() and 0xFF) - 128
+                    rAdd = crToR * cr
+                    gSub = cbToG * cb + crToG * cr
+                    bAdd = cbToB * cb
                 }
+                val l = ((yPlane[yAt].toInt() and 0xFF) - yOffset) * yScale + HALF
+                val r = clamp((l + rAdd) shr SHIFT)
+                val g = clamp((l - gSub) shr SHIFT)
+                val b = clamp((l + bAdd) shr SHIFT)
                 out[at] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                at += outStep
+                yAt += yStep
             }
         }
     }

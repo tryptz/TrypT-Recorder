@@ -105,7 +105,7 @@ private fun Labeled(label: String, value: String, content: @Composable () -> Uni
 // ── Clip and audio ─────────────────────────────────────────────────────
 
 @Composable
-fun ClipTrimPanel(vm: EditorViewModel, clip: VideoClip, playheadUs: Long) {
+fun ClipTrimPanel(vm: EditorViewModel, clip: VideoClip, playheadUs: () -> Long) {
     Labeled(stringResource(R.string.tool_trim), "${formatDuration(clip.trimStartUs / 1000)} – ${formatDuration(clip.trimEndUs / 1000)}") {
         RangeSlider(
             value = clip.trimStartUs.toFloat()..clip.trimEndUs.toFloat(),
@@ -115,8 +115,10 @@ fun ClipTrimPanel(vm: EditorViewModel, clip: VideoClip, playheadUs: Long) {
         )
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { vm.edit { it.trimStartToPlayhead(clip.id, playheadUs) } }) { Text(stringResource(R.string.trim_start_here)) }
-        OutlinedButton(onClick = { vm.edit { it.trimEndToPlayhead(clip.id, playheadUs) } }) { Text(stringResource(R.string.trim_end_here)) }
+        // The playhead is read when a button is tapped. Taken as a value it
+        // changed 30 times a second while playing and redid the whole panel.
+        OutlinedButton(onClick = { val at = playheadUs(); vm.edit { it.trimStartToPlayhead(clip.id, at) } }) { Text(stringResource(R.string.trim_start_here)) }
+        OutlinedButton(onClick = { val at = playheadUs(); vm.edit { it.trimEndToPlayhead(clip.id, at) } }) { Text(stringResource(R.string.trim_end_here)) }
     }
 }
 
@@ -200,7 +202,7 @@ fun AudioFadesPanel(vm: EditorViewModel, clip: AudioClip) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AudioPositionPanel(vm: EditorViewModel, clip: AudioClip, playheadUs: Long) {
+fun AudioPositionPanel(vm: EditorViewModel, clip: AudioClip, playheadUs: () -> Long) {
     Text(stringResource(R.string.audio_starts_at, "%.2f s".format(clip.startUs / 1_000_000f)))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(-1_000_000L, -100_000L, 100_000L, 1_000_000L).forEach { d ->
@@ -208,7 +210,7 @@ fun AudioPositionPanel(vm: EditorViewModel, clip: AudioClip, playheadUs: Long) {
                 Text((if (d > 0) "+" else "−") + "%.1f s".format(kotlin.math.abs(d) / 1_000_000f))
             }
         }
-        Button(onClick = { vm.edit { it.moveAudio(clip.id, playheadUs) } }) { Text(stringResource(R.string.move_to_playhead)) }
+        Button(onClick = { val at = playheadUs(); vm.edit { it.moveAudio(clip.id, at) } }) { Text(stringResource(R.string.move_to_playhead)) }
     }
     Text(stringResource(R.string.audio_drag_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -219,7 +221,7 @@ private val TextColors = listOf(0xFFFFFFFF, 0xFF000000, 0xFFFFD60A, 0xFFE5383B, 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TextPanel(vm: EditorViewModel, item: TextItem, playheadUs: Long) {
+fun TextPanel(vm: EditorViewModel, item: TextItem, playheadUs: () -> Long) {
     OutlinedTextField(
         value = item.text,
         onValueChange = { v -> vm.preview { it.updateText(item.id) { t -> t.copy(text = v) } } },
@@ -259,10 +261,10 @@ fun TextPanel(vm: EditorViewModel, item: TextItem, playheadUs: Long) {
         Switch(checked = item.background, onCheckedChange = { b -> vm.edit { it.updateText(item.id) { t -> t.copy(background = b) } } })
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { vm.edit { it.updateText(item.id) { t -> t.copy(startUs = playheadUs, endUs = maxOf(t.endUs, playheadUs + 500_000)) } } }) {
+        OutlinedButton(onClick = { val at = playheadUs(); vm.edit { it.updateText(item.id) { t -> t.copy(startUs = at, endUs = maxOf(t.endUs, at + 500_000)) } } }) {
             Text(stringResource(R.string.text_start_here))
         }
-        OutlinedButton(onClick = { vm.edit { it.updateText(item.id) { t -> t.copy(endUs = playheadUs) } } }) {
+        OutlinedButton(onClick = { val at = playheadUs(); vm.edit { it.updateText(item.id) { t -> t.copy(endUs = at) } } }) {
             Text(stringResource(R.string.text_end_here))
         }
         Text("${formatDuration(item.startUs / 1000)} – ${formatDuration(item.endUs / 1000)}", style = MaterialTheme.typography.bodySmall)

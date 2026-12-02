@@ -59,7 +59,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import tf.monochrome.recorder.R
 import tf.monochrome.recorder.RecorderApp
@@ -273,10 +276,19 @@ private fun StatusLine(status: CaptureStatus) {
         is CaptureStatus.Countdown -> Text(stringResource(R.string.notif_countdown, status.secondsLeft))
         is CaptureStatus.Recording -> {
             var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-            LaunchedEffect(status) {
-                while (true) {
-                    now = SystemClock.elapsedRealtime()
-                    delay(250)
+            // Ticks once a second, on the second, like the floating button's;
+            // not at all while paused, or while the app is behind another —
+            // where it sits for most of a recording. It used to wake the main
+            // thread four times a second throughout, to write a time nobody saw.
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            LaunchedEffect(status, lifecycle) {
+                now = SystemClock.elapsedRealtime()
+                if (status.isPaused) return@LaunchedEffect
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    while (true) {
+                        now = SystemClock.elapsedRealtime()
+                        delay(1_000 - status.elapsedMs(SystemClock.elapsedRealtime()) % 1_000)
+                    }
                 }
             }
             Text(

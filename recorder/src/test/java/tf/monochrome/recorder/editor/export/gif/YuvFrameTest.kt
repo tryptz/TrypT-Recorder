@@ -97,6 +97,65 @@ class YuvFrameTest {
         out.forEach { assertRgb(0xFF0000, it) }
     }
 
+    /**
+     * The conversion as it is defined, one pixel at a time with nothing
+     * carried from one to the next: [YuvFrame.toArgb] must give exactly this.
+     */
+    private fun pixelByPixel(f: YuvFrame, rotation: Int, c: YuvColors): IntArray {
+        val outW = f.outputWidth(rotation)
+        val out = IntArray(f.width * f.height)
+        fun clamp(v: Int) = v.coerceIn(0, 255)
+        for (row in 0 until f.height) for (col in 0 until f.width) {
+            val luma = (f.y[(f.top + row) * f.yRowStride + (f.left + col) * f.yPixelStride].toInt() and 0xFF) - c.yOffset
+            val uvAt = ((f.top + row) / 2) * f.uvRowStride + ((f.left + col) / 2) * f.uvPixelStride
+            val cb = (f.u[uvAt].toInt() and 0xFF) - 128
+            val cr = (f.v[uvAt].toInt() and 0xFF) - 128
+            val l = luma * c.yScale + (1 shl 15)
+            val r = clamp((l + c.crToR * cr) shr 16)
+            val g = clamp((l - c.cbToG * cb - c.crToG * cr) shr 16)
+            val b = clamp((l + c.cbToB * cb) shr 16)
+            val at = when (rotation) {
+                90 -> col * outW + (f.height - 1 - row)
+                180 -> (f.height - 1 - row) * outW + (f.width - 1 - col)
+                270 -> (f.width - 1 - col) * outW + row
+                else -> row * outW + col
+            }
+            out[at] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        return out
+    }
+
+    @Test
+    fun `matches the pixel-by-pixel conversion for every layout, crop and turn`() {
+        val random = java.util.Random(11)
+        val standards = listOf(YuvColors.BT709_LIMITED, YuvColors.BT709_FULL, YuvColors.pick(bt601 = true, fullRange = false))
+        repeat(60) { round ->
+            // Planar or interleaved chroma, padded rows, and a crop that
+            // starts on an odd pixel as often as an even one.
+            val w = 1 + random.nextInt(23)
+            val h = 1 + random.nextInt(17)
+            val f = YuvFrame().apply {
+                left = random.nextInt(6)
+                top = random.nextInt(6)
+                width = w
+                height = h
+                yPixelStride = 1
+                uvPixelStride = 1 + random.nextInt(2)
+                yRowStride = left + w + random.nextInt(5)
+                uvRowStride = ((left + w + 1) / 2) * uvPixelStride + random.nextInt(4)
+                y = ByteArray(yRowStride * (top + h)).also(random::nextBytes)
+                u = ByteArray(uvRowStride * ((top + h + 1) / 2)).also(random::nextBytes)
+                v = ByteArray(uvRowStride * ((top + h + 1) / 2)).also(random::nextBytes)
+            }
+            val colors = standards[round % standards.size]
+            for (rotation in intArrayOf(0, 90, 180, 270)) {
+                val out = IntArray(w * h)
+                f.toArgb(out, rotation, colors)
+                assertArrayEquals("round $round, turned $rotation", pixelByPixel(f, rotation, colors), out)
+            }
+        }
+    }
+
     @Test
     fun `picks the standard from the decoder's keys`() {
         val grey = intArrayOf(126, 126, 126, 126)
