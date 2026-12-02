@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.graphics.Color
+import tf.monochrome.recorder.editor.ui.Segmented
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,8 +46,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import tf.monochrome.recorder.R
 import tf.monochrome.recorder.RecorderApp
 import tf.monochrome.recorder.capture.formatDuration
@@ -77,6 +80,7 @@ import tf.monochrome.recorder.editor.EditorLauncher
 import tf.monochrome.recorder.editor.export.ExportManager
 import tf.monochrome.recorder.editor.export.PlanResult
 import tf.monochrome.recorder.editor.store.ProjectSummary
+import tf.monochrome.recorder.editor.store.ProjectBundle
 import tf.monochrome.recorder.media.Recording
 import tf.monochrome.recorder.media.RecordingsRepository
 import tf.monochrome.recorder.media.Thumbnails
@@ -101,10 +105,34 @@ fun LibraryScreen(
     var deleting by remember { mutableStateOf<Recording?>(null) }
     var deletingDraft by remember { mutableStateOf<ProjectSummary?>(null) }
     var detailsOf by remember { mutableStateOf<Recording?>(null) }
+    var importingBundle by remember { mutableStateOf(false) }
+
+    val bundlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !importingBundle) scope.launch {
+            importingBundle = true
+            try {
+                val draft = ProjectBundle.import(context, uri, store)
+                onOpenProject(draft.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(context, R.string.pro_bundle_import_error, android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                importingBundle = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) { store.refresh() }
 
-    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {}
+    // What to do once the system's "allow this app to change this file?" is answered yes.
+    var afterConsent by remember { mutableStateOf<(suspend () -> RecordingsRepository.Outcome)?>(null) }
+    lateinit var handleOutcome: (RecordingsRepository.Outcome) -> Unit
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val next = afterConsent
+        afterConsent = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && next != null) scope.launch { handleOutcome(next()) }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) onEditUris(uris)
     }
@@ -127,16 +155,24 @@ fun LibraryScreen(
         when (outcome) {
             RecordingsRepository.Outcome.Done -> Unit
             RecordingsRepository.Outcome.Failed -> Toast.makeText(context, R.string.library_action_failed, Toast.LENGTH_SHORT).show()
-            is RecordingsRepository.Outcome.NeedsConsent -> consent.launch(IntentSenderRequest.Builder(outcome.request).build())
+            is RecordingsRepository.Outcome.NeedsConsent -> {
+                afterConsent = outcome.afterGrant
+                consent.launch(IntentSenderRequest.Builder(outcome.request).build())
+            }
         }
     }
+    handleOutcome = ::handle
 
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            PrimaryTabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(stringResource(R.string.library_recordings)) })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(stringResource(R.string.library_drafts)) })
-            }
+            Segmented(
+                options = listOf(stringResource(R.string.library_recordings), stringResource(R.string.library_drafts)),
+                selected = tab,
+                onSelect = { tab = it },
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 12.dp, bottom = 8.dp),
+            )
             if (tab == 0) {
                 if (!canReadAll) {
                     Text(
@@ -152,42 +188,51 @@ fun LibraryScreen(
                 if (recordings.isEmpty()) {
                     Empty(stringResource(R.string.library_no_recordings))
                 } else {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
                         items(recordings, key = { it.uri.toString() }) { r ->
-                            ListItem(
-                                modifier = Modifier.clickable { acting = r },
-                                leadingContent = { RecordingThumb(r.uri) },
-                                headlineContent = { Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = {
-                                    Text("${formatDuration(r.durationMs)} · ${formatBytes(context, r.sizeBytes)} · ${formatDate(r.dateAddedSec * 1000)}")
-                                },
-                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                            )
+                            GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), padding = 0.dp) {
+                                ListItem(
+                                    modifier = Modifier.clickable { acting = r },
+                                    leadingContent = { RecordingThumb(r.uri) },
+                                    headlineContent = { Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    supportingContent = {
+                                        Text("${formatDuration(r.durationMs)} · ${formatBytes(context, r.sizeBytes)} · ${formatDate(r.dateAddedSec * 1000)}")
+                                    },
+                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                )
+                            }
                         }
                     }
                 }
             } else {
+                OutlinedButton(
+                    enabled = !importingBundle,
+                    onClick = { bundlePicker.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) { Text(stringResource(if (importingBundle) R.string.pro_bundle_importing else R.string.pro_bundle_import)) }
                 if (drafts.isEmpty()) {
                     Empty(stringResource(R.string.library_no_drafts))
                 } else {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
                         items(drafts, key = { it.id }) { d ->
-                            ListItem(
-                                modifier = Modifier.combinedClickable(onClick = { onOpenProject(d.id) }, onLongClick = { deletingDraft = d }),
-                                leadingContent = { DraftThumb(d.coverUri) },
-                                headlineContent = { Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = {
-                                    Text(pluralStringResource(R.plurals.draft_summary, d.clipCount, d.clipCount, formatDuration(d.durationUs / 1000), formatDate(d.updatedAt)))
-                                },
-                                trailingContent = {
-                                    Icon(
-                                        Icons.Filled.Delete,
-                                        stringResource(R.string.action_delete),
-                                        modifier = Modifier.clickable { deletingDraft = d },
-                                    )
-                                },
-                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                            )
+                            GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), padding = 0.dp) {
+                                ListItem(
+                                    modifier = Modifier.combinedClickable(onClick = { onOpenProject(d.id) }, onLongClick = { deletingDraft = d }),
+                                    leadingContent = { DraftThumb(d.coverUri) },
+                                    headlineContent = { Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    supportingContent = {
+                                        Text(pluralStringResource(R.plurals.draft_summary, d.clipCount, d.clipCount, formatDuration(d.durationUs / 1000), formatDate(d.updatedAt)))
+                                    },
+                                    trailingContent = {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            stringResource(R.string.action_delete),
+                                            modifier = Modifier.clickable { deletingDraft = d },
+                                        )
+                                    },
+                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                )
+                            }
                         }
                     }
                 }

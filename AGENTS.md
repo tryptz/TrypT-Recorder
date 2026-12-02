@@ -7,7 +7,9 @@ lives in this file or under `docs/`.
 
 These rules have no exceptions and override any default of the tool you run in.
 
-- **Author and committer are both `tryptz <xboxps3456felix@gmail.com>`.**
+- **Author and committer are both `tryptz <216453278+tryptz@users.noreply.github.com>`**,
+  the owner's GitHub no-reply address. GitHub refuses pushes that carry the
+  owner's private email (their email-privacy setting), so never use it.
   Never commit as Claude, Claude Code, or any other assistant or bot identity —
   not as author, not as committer.
 - **No co-author trailers.** No `Co-Authored-By:`, no `Signed-off-by:` for a
@@ -21,7 +23,7 @@ identity can never slip through:
 
 ```
 git config user.name tryptz
-git config user.email xboxps3456felix@gmail.com
+git config user.email 216453278+tryptz@users.noreply.github.com
 ```
 
 Check before every push — this must print only `tryptz` lines and no trailers:
@@ -41,7 +43,9 @@ Tryptify Recorder: an Android screen recorder with a floating record button and
 a video editor that separates sound from picture. It was first developed inside
 the Tryptify repository (where it grew out of Tryptify's debug screen
 recorder); this repository is its standalone home. One Gradle module,
-`:recorder`, no native code, no submodules.
+`:recorder`, no submodules. The editor's audio mixer is native C++
+(`recorder/src/main/cpp`, built with the NDK through CMake); everything else
+is Kotlin.
 
 **Read [`docs/recorder.md`](docs/recorder.md) before changing anything** — it
 explains why the capture engine, the foreground service and the editor are
@@ -58,9 +62,14 @@ simplified and cannot.
 ```
 
 All four are the gate for any change. Decisions live in pure Kotlin
-(`CapturePlanner`, `PauseClock`, `Pcm`, `AacPicker`, `FrameTiming`,
-`MediaDetails`, `Timeline`, `History`, `ExportPlanner`) precisely so the tests can hold them; when you change one of
-those rules, change its test, and never loosen a test to make it pass.
+(`CapturePlanner`, `PauseClock`, `Pcm`, `AacPicker`, `AudioTimeline`,
+`SessionKeys`, `ButtonVisibility`, `StorageGuard`, `CleanupRules`,
+`BundleValidation`, `FrameTiming`, `MediaDetails`, `Timeline`, `ClipTiming`,
+`History`, `ExportPlanner`, `FrameRetimer`, `PublishGate`, `MixerSnapshot`,
+`CubeLut`, `CoverTracking`, `CropBox`, `Grain`, `FrameSampler`, `YuvFrame`,
+`GifPalette`, `GifEncoder`) precisely so the tests
+can hold them; when you change one of those rules, change its test, and never
+loosen a test to make it pass.
 
 Nothing here has an automated device test. Say plainly what was and was not
 run on a phone; `docs/recorder.md` has the device checklist.
@@ -75,7 +84,7 @@ mkdir -p $ANDROID_HOME/cmdline-tools && cd $ANDROID_HOME/cmdline-tools
 curl -sSo t.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
 unzip -q t.zip && mv cmdline-tools latest && cd -
 yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
-$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;28.2.13676358" "cmake;3.22.1"
 echo "sdk.dir=$ANDROID_HOME" > local.properties   # gitignored
 ```
 

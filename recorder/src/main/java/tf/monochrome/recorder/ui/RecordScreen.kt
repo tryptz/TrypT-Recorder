@@ -128,6 +128,12 @@ fun RecordScreen(onEdit: (Uri) -> Unit, modifier: Modifier = Modifier) {
             }
         }
 
+        if (st is CaptureStatus.Recording && !st.isPaused && settings.editReady) {
+            OutlinedButton(onClick = { RecorderService.mark(context) }) {
+                Text(stringResource(R.string.pro_capture_mark))
+            }
+        }
+
         error?.let {
             Text(
                 it,
@@ -170,6 +176,18 @@ fun RecordScreen(onEdit: (Uri) -> Unit, modifier: Modifier = Modifier) {
             )
         }
 
+        if (!status.isActive) {
+            Spacer(Modifier.height(12.dp))
+            Card(padding = 0.dp) {
+                SwitchRow(
+                    title = stringResource(R.string.pro_capture_edit_ready),
+                    subtitle = stringResource(R.string.pro_capture_edit_ready_hint),
+                    checked = settings.editReady,
+                    onChange = { on -> store.update { it.copy(editReady = on) } },
+                )
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
         Card(padding = 0.dp) {
             SwitchRow(
@@ -209,7 +227,7 @@ fun RecordScreen(onEdit: (Uri) -> Unit, modifier: Modifier = Modifier) {
                         Text(stringResource(R.string.action_play), Modifier.padding(start = 6.dp))
                     }
                     OutlinedButton(onClick = { share(context, uri, "video/mp4") }) {
-                        Icon(Icons.Filled.Share, null)
+                        Icon(Icons.Filled.Share, stringResource(R.string.action_share))
                     }
                 }
             }
@@ -218,15 +236,10 @@ fun RecordScreen(onEdit: (Uri) -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+/** The screen's cards are the app's glass ([GlassCard]). */
 @Composable
 private fun Card(padding: androidx.compose.ui.unit.Dp = 16.dp, content: @Composable () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(padding),
-    ) { content() }
+    GlassCard(padding = padding) { content() }
 }
 
 @Composable

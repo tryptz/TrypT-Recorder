@@ -126,7 +126,14 @@ fun ExportStatusDialog(state: ExportState, onCancel: () -> Unit, onDismiss: () -
         ExportState.Idle -> Unit
         is ExportState.Running -> AlertDialog(
             onDismissRequest = {},
-            title = { Text(stringResource(if (state.mode == ExportMode.AUDIO_ONLY) R.string.export_running_audio else R.string.export_running)) },
+            title = {
+                val title = when (state.mode) {
+                    ExportMode.AUDIO_ONLY -> R.string.export_running_audio
+                    ExportMode.GIF -> R.string.export_running_gif
+                    ExportMode.VIDEO, ExportMode.VIDEO_ONLY -> R.string.export_running
+                }
+                Text(stringResource(title))
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val p = state.percent
@@ -145,12 +152,26 @@ fun ExportStatusDialog(state: ExportState, onCancel: () -> Unit, onDismiss: () -
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.toast_saved, state.saved.relativePath + state.saved.displayName))
-                    MediaSummaryLine(state.saved.uri.toUri())
+                    val gif = state.gif
+                    if (gif != null) {
+                        // `480×1066 · 15 fps · 3.4 MB` — the media inspector reads video and audio, not GIFs.
+                        Text(
+                            "${gif.width}×${gif.height} · ${stringResource(R.string.fps, gif.fps)} · ${formatBytes(context, gif.bytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        MediaSummaryLine(state.saved.uri.toUri())
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val mime = if (state.mode == ExportMode.AUDIO_ONLY) "audio/mp4" else "video/mp4"
+                    val mime = when (state.mode) {
+                        ExportMode.AUDIO_ONLY -> "audio/mp4"
+                        ExportMode.GIF -> "image/gif"
+                        ExportMode.VIDEO, ExportMode.VIDEO_ONLY -> "video/mp4"
+                    }
                     share(context, state.saved.uri.toUri(), mime)
                     onDismiss()
                 }) { Text(stringResource(R.string.action_share)) }
@@ -187,3 +208,24 @@ fun formatBytes(context: Context, bytes: Long): String = Formatter.formatShortFi
 
 fun formatDate(epochMs: Long): String =
     DateUtils.getRelativeTimeSpanString(epochMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+
+/**
+ * A card of the app's glass laid in a page: the shader slab with its bevel
+ * and rim, and text chosen to read on it. In a page, not floating, so it
+ * takes no backdrop (a pane inside the backdrop it frosts paints a flat
+ * slab); Tryptify's cards in its lists are the same.
+ */
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    padding: androidx.compose.ui.unit.Dp = 16.dp,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    tf.monochrome.recorder.ui.glass.GlassPanel(
+        modifier = modifier.fillMaxWidth(),
+        corner = 24.dp,
+        hazeState = null,
+    ) {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(padding), content = content)
+    }
+}

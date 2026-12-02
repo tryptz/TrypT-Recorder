@@ -26,6 +26,14 @@ val hasCompleteReleaseSigning = listOf("storeFile", "storePassword", "keyAlias",
 android {
     namespace = "tf.monochrome.recorder"
     compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "tf.monotrypt.recorder"
@@ -33,8 +41,16 @@ android {
         // recorder this grew out of was already @RequiresApi(Q).
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2.0"
+        // No 32-bit x86: only old emulators run it. x86_64 stays for ChromeOS.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        versionCode = 18
+        versionName = "2.0.0-preview.11"
+    }
+
+    // The app is in English only, but AndroidX libraries bring their strings
+    // in 89 locales, all of which went into resources.arsc.
+    androidResources {
+        localeFilters += "en"
     }
 
     signingConfigs {
@@ -85,6 +101,12 @@ android {
     }
 }
 
+// FxParametersNativeTest reads the C++ effect headers: make them test inputs,
+// so a header-only change reruns it instead of leaving it "up to date".
+tasks.withType<Test>().configureEach {
+    inputs.dir("src/main/cpp").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -107,6 +129,10 @@ dependencies {
     implementation(libs.media3.editor.effect)
     implementation(libs.media3.editor.common)
     implementation(libs.media3.editor.exoplayer)
+
+    // The liquid glass (ui/glass): the backdrop blur and the capture its live
+    // lens bends.
+    implementation(libs.haze)
 
     testImplementation(libs.junit)
 }
