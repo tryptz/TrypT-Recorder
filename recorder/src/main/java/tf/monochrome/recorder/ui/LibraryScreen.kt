@@ -96,7 +96,7 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     val repo = RecorderApp.instance.recordings
     val store = RecorderApp.instance.projects
-    val recordings by remember { repo.observe() }.collectAsStateWithLifecycle(emptyList())
+    val recordings by repo.recordings.collectAsStateWithLifecycle()
     val drafts by store.projects.collectAsStateWithLifecycle()
     val exportState by ExportManager.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -149,6 +149,8 @@ fun LibraryScreen(
     }
     val readLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         canReadAll = granted.values.any { it }
+        // More may be visible now, though no file changed to say so.
+        repo.refresh()
     }
 
     fun handle(outcome: RecordingsRepository.Outcome) {
@@ -185,11 +187,14 @@ fun LibraryScreen(
                             .padding(16.dp),
                     )
                 }
-                if (recordings.isEmpty()) {
+                val list = recordings
+                if (list == null) {
+                    // The first query is still out: nothing yet, rather than "No recordings" until it answers.
+                } else if (list.isEmpty()) {
                     Empty(stringResource(R.string.library_no_recordings))
                 } else {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
-                        items(recordings, key = { it.uri.toString() }) { r ->
+                        items(list, key = { it.uri.toString() }) { r ->
                             GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), padding = 0.dp) {
                                 ListItem(
                                     modifier = Modifier.clickable { acting = r },
@@ -344,10 +349,16 @@ private fun Empty(text: String) {
     }
 }
 
+private val LIBRARY_THUMB = Size(192, 192)
+
 @Composable
 private fun RecordingThumb(uri: Uri) {
     val context = LocalContext.current
-    val bmp by produceState<android.graphics.Bitmap?>(null, uri) { value = Thumbnails.library(context, uri, Size(192, 192)) }
+    // A thumbnail already in memory is there from the first frame; it used
+    // to wait a frame behind the grey box each time its row scrolled back in.
+    val bmp by produceState(remember(uri) { Thumbnails.cachedLibrary(uri, LIBRARY_THUMB) }, uri) {
+        if (value == null) value = Thumbnails.library(context, uri, LIBRARY_THUMB)
+    }
     Thumb(bmp)
 }
 

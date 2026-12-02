@@ -12,13 +12,20 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import tf.monochrome.recorder.capture.EditReadySession
 
@@ -31,25 +38,46 @@ data class Recording(
 )
 
 /** The videos in Movies/TryptifyRecorder — recordings and exported edits alike. */
-class RecordingsRepository(private val context: Context) {
+class RecordingsRepository(private val context: Context, scope: CoroutineScope) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val collection: Uri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    private val refreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * The list, kept: null until the first query has answered, then the last
+     * answer. The Library leaves the screen on every tab switch and whenever
+     * the editor opens; watching a flow of its own each time, it came back
+     * to an empty list — "No recordings" for a frame or two — a new observer
+     * and a new query. Now it comes back to the list it left, and the query
+     * that follows changes nothing unless something did. One observer
+     * however many watch, dropped five seconds after the last one leaves.
+     */
+    val recordings: StateFlow<List<Recording>?> =
+        observe().stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Asks again: for when what the app may see has changed (a permission granted) though no file has. */
+    fun refresh() {
+        refreshes.tryEmit(Unit)
+    }
 
     /**
      * The observer only signals; the query runs in [map], on IO. (Querying in
      * onChange would run it on the observer's main-thread handler — flowOn
      * moves the flow, not a callback's thread.)
      */
-    fun observe(): Flow<List<Recording>> = callbackFlow {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                trySend(Unit)
+    private fun observe(): Flow<List<Recording>> = merge(
+        callbackFlow {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    trySend(Unit)
+                }
             }
-        }
-        resolver.registerContentObserver(collection, true, observer)
-        trySend(Unit)
-        awaitClose { resolver.unregisterContentObserver(observer) }
-    }.conflate().map { query() }.flowOn(Dispatchers.IO)
+            resolver.registerContentObserver(collection, true, observer)
+            trySend(Unit)
+            awaitClose { resolver.unregisterContentObserver(observer) }
+        },
+        refreshes,
+    ).conflate().map { query() }.flowOn(Dispatchers.IO)
 
     private fun query(): List<Recording> {
         val projection = arrayOf(
