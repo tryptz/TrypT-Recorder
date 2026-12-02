@@ -245,7 +245,10 @@ internal object MusicLinkAnalysis {
     }
 
     private class Collector(links: List<VisualLink>, durationUs: Long) {
-        private val bands = links.map { Band(it.shape) }
+        // An array, not a list: the loop over it below runs for every audio
+        // frame, and over a list each run makes an iterator — 48,000 objects
+        // per second of sound, on the audio thread.
+        private val bands = Array(links.size) { Band(links[it].shape) }
         private val keys = links.map { it.target }
         private val output = Array(links.size) { FloatArray((durationUs / stepUs).toInt() + 2) }
         private var tick = 0
