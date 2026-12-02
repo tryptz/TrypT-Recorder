@@ -9,7 +9,7 @@ repository; this repository is its standalone home.
 ## Build and test
 
 ```
-./gradlew :recorder:testDebugUnitTest    # 409 JVM tests, no device
+./gradlew :recorder:testDebugUnitTest    # 419 JVM tests, no device
 ./gradlew :recorder:lintDebug            # clean: 0 errors, 0 warnings
 ./gradlew :recorder:assembleDebug        # signed with the committed recorder/debug.keystore
 ./gradlew :recorder:assembleRelease      # R8-minified, ~7.3 MB
@@ -627,6 +627,14 @@ a phone, inside the editor rather than beside it.
   would show the old times. Taps are timed from the player's own position,
   not the 30-a-second playhead, and moved earlier by a reaction allowance
   (0.1 s by default): a finger comes after the ear.
+- **Ready for on-device transcription, engine not yet chosen.**
+  `TranscriptLyrics` turns any speech model's segments (and word times) into
+  lyric lines: sound labels, ♪ and the sign-offs models invent over music
+  ("Thank you for watching") are dropped, a line repeated more than four
+  times in a row is a loop and cut, long lines split near the middle by
+  word time. `Downsampler48to16` turns the 48 kHz stereo mix into the
+  16 kHz mono speech models take, behind a 7.2 kHz low-pass so nothing
+  folds back. Neither is called from the app yet.
 - **Retiming for a nightcore edit divides every time by the speed**: lyrics
   timed to a song at its own speed, on an edit played 1.25× faster, sing
   every line sooner and quicker by that much.
