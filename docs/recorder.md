@@ -9,7 +9,7 @@ repository; this repository is its standalone home.
 ## Build and test
 
 ```
-./gradlew :recorder:testDebugUnitTest    # 425 JVM tests, no device
+./gradlew :recorder:testDebugUnitTest    # 439 JVM tests, no device
 ./gradlew :recorder:lintDebug            # clean: 0 errors, 0 warnings
 ./gradlew :recorder:assembleDebug        # signed with the committed recorder/debug.keystore
 ./gradlew :recorder:assembleRelease      # R8-minified, ~12 MB (whisper.cpp is ~4.7 MB of it)
@@ -135,8 +135,10 @@ the rate while moving (`FrameTiming`) beside the file's average.
   capitals, colour, karaoke (word by word, from the file's word times or
   spread evenly), glow, shadow or box, an animation (fade, slide, pop,
   typewriter) and the next line shown dimmed.
-- **Lyrics by AI, on the phone** (*Lyrics → Lines → AI*): Whisper listens to
-  the song and writes the lyrics with a time for every word, through
+- **Lyrics by AI, on the phone** (*Lyrics → Lines → AI*, or *Sync → Sync
+  with AI*): Whisper listens to the song and either **syncs the lyrics you
+  have** — your words kept exactly, every line and every word timed to where
+  it is sung — or writes them itself, a time on every word, through
   whisper.cpp built into the app. Models — Tiny (32 MB), Base (60 MB, the
   default), Small (190 MB), Large v3 Turbo (574 MB), all multilingual —
   download once in the app and are checked against their SHA-256; or any
@@ -653,13 +655,35 @@ a phone, inside the editor rather than beside it.
   model may split a character across tokens, and JNI's string conversion
   would choke on half of one; Kotlin decodes it leniently. Words are tokens
   grouped at the byte level (a token with a leading space starts a word).
-- **Tuned for songs.** No previous text as a prompt (a repeating song
-  otherwise makes a model loop), non-speech tokens suppressed, a time for
-  every token. `TranscriptLyrics` then drops what is not lyrics — sound
+- **Tuned for songs.** Each stretch is heard on its own, not prompted with
+  the text before it (OpenAI's `condition_on_previous_text` off): a song
+  repeats itself, and a model fed the lines before loops on them through a
+  part it cannot hear. In whisper.cpp that is `n_max_text_ctx = 0`;
+  `no_context` alone only keeps out an earlier run's text, which the first
+  version took for the same thing. Non-speech tokens are suppressed, and
+  every token gets a time. `TranscriptLyrics` then drops what is not lyrics — sound
   labels, ♪, the sign-offs models invent over music ("Thank you for
   watching") — cuts a line repeated more than four times in a row (a
   loop), splits long lines near their middle by word time, and keeps the
   word times for karaoke.
+- **Syncing lyrics the owner has keeps their words, not the model's**
+  (`LyricAligner`). Whisper mishears singing; the owner's text is right but
+  untimed. So the model's words are only a timeline: the lyrics' words are
+  matched to them in order (Needleman–Wunsch), loosely — lowercase letters
+  and digits, alike if half their letters agree in order (difflib's ratio,
+  so "nite" is "night"; edit distance made it 0.4 and missed it), a word of
+  one or two letters only to itself, so a stray "a" or "I" never pins a
+  line. Chinese and Japanese go a character at a time. A matched word takes
+  its time; one the model missed is timed between its neighbours by letters
+  — and where the model stretched the word before over the missed one's
+  time, that word shares it. A line starts on its first word and ends with
+  its last, or as the next begins. The share of words matched is reported;
+  under 30 % the result is flagged, as the song or its language is likely
+  wrong. The lyrics are not given to the model as a prompt: whisper.cpp
+  keeps only a prompt's last ~220 tokens, and a model writes prompt text
+  into silence — which would pin a line to an intro. The result lands only
+  on lines unchanged while the model listened. Tested on synthetic cases and
+  on the Tiny model's real output for whisper.cpp's JFK sample.
 - **It hears what the export would.** The project's mixed Master is rendered
   through the same analyzer pass the music links use
   (`MusicLinkAnalysis.renderMix`: nothing encoded, no file written) and made
@@ -1015,6 +1039,12 @@ emulator, so none of it has run on a phone. Before a release, check at least:
       Large v3 Turbo on a phone with 8 GB or more; a model file picked from
       the phone, and a wrong file refused; airplane mode — a downloaded
       model still works; a release build (R8) transcribes as the debug does.
+      Sync with AI: paste a song's lyrics (from its booklet or a lyrics
+      site), sync — every line and word lands on the singing, karaoke follows
+      it, the text stays exactly as pasted (punctuation, capitals); with a
+      Japanese song; with the wrong language chosen — the doubtful warning;
+      tap-sync a few lines, then Sync with AI from the Sync tab — the taps are
+      saved first and then retimed.
 - [ ] TalkBack: the export sheet's stepped sliders (Resolution, Frame rate,
       Quality) read their value and move a step with a swipe up or down;
       a timeline clip reads its name and length and "double tap to select";

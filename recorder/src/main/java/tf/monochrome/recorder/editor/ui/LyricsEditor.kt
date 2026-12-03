@@ -171,6 +171,8 @@ fun LyricsWorkspace(
     modifier: Modifier = Modifier,
 ) {
     var tab by rememberSaveable { mutableStateOf(LyricsTab.LINES) }
+    // Sync's "Sync with AI": over to Lines (the Sync tab saves its taps as it goes), the AI dialog open there.
+    var aiSyncAsked by remember { mutableStateOf(false) }
     Column(
         modifier
             .fillMaxWidth()
@@ -191,8 +193,11 @@ fun LyricsWorkspace(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
-                LyricsTab.LINES -> LinesTab(vm, project, playing, onImport, onExport)
-                LyricsTab.SYNC -> SyncTab(vm, project, playing)
+                LyricsTab.LINES -> LinesTab(vm, project, playing, onImport, onExport, aiSyncAsked) { aiSyncAsked = false }
+                LyricsTab.SYNC -> SyncTab(vm, project, playing) {
+                    tab = LyricsTab.LINES
+                    aiSyncAsked = true
+                }
                 LyricsTab.STYLE -> StyleTab(vm, project.lyrics.style, project.lyrics.visible)
             }
         }
@@ -225,7 +230,7 @@ private fun lyricFormatLabel(f: LyricFormat) = when (f) {
 
 // ── Lines ───────────────────────────────────────────────────────────────
 
-private enum class LinesDialog { NONE, PASTE, IMPORT, EXPORT, SHIFT, SPEED, AI }
+private enum class LinesDialog { NONE, PASTE, IMPORT, EXPORT, SHIFT, SPEED, AI, AI_SYNC }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -235,9 +240,17 @@ private fun LinesTab(
     playing: Boolean,
     onImport: (replace: Boolean) -> Unit,
     onExport: (LyricFormat) -> Unit,
+    aiSyncAsked: Boolean,
+    onAiSyncOpened: () -> Unit,
 ) {
     val lyrics = project.lyrics
     var dialog by remember { mutableStateOf(LinesDialog.NONE) }
+    LaunchedEffect(aiSyncAsked) {
+        if (aiSyncAsked) {
+            dialog = LinesDialog.AI_SYNC
+            onAiSyncOpened()
+        }
+    }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var follow by rememberSaveable { mutableStateOf(true) }
     val playhead = vm.playheadUs.collectAsStateWithLifecycle()
@@ -406,7 +419,12 @@ private fun LinesTab(
             editLyrics(vm) { it.shifted(delta) }
             dialog = LinesDialog.NONE
         }
-        LinesDialog.AI -> AiDialog(vm, hasLines = lyrics.lines.isNotEmpty(), close = { dialog = LinesDialog.NONE })
+        LinesDialog.AI, LinesDialog.AI_SYNC -> AiDialog(
+            vm,
+            hasLines = lyrics.lines.any { it.text.isNotBlank() },
+            startInSync = dialog == LinesDialog.AI_SYNC || lyrics.lines.any { it.text.isNotBlank() },
+            close = { dialog = LinesDialog.NONE },
+        )
         LinesDialog.SPEED -> SpeedDialog(close = { dialog = LinesDialog.NONE }) { speed ->
             editLyrics(vm) { it.retimed(speed) }
             dialog = LinesDialog.NONE
@@ -630,7 +648,7 @@ private fun SpeedDialog(close: () -> Unit, apply: (Float) -> Unit) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SyncTab(vm: EditorViewModel, project: Project, playing: Boolean) {
+private fun SyncTab(vm: EditorViewModel, project: Project, playing: Boolean, onAiSync: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val session = remember { LyricSyncSession(project.lyrics) }
     var version by remember { mutableIntStateOf(0) }
@@ -666,6 +684,19 @@ private fun SyncTab(vm: EditorViewModel, project: Project, playing: Boolean) {
         if (lines.isEmpty()) {
             Text(stringResource(R.string.lyrics_sync_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             return@Column
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.ai_sync_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            FilledTonalButton(onClick = { save(); onAiSync() }, enabled = !playing) {
+                Icon(Icons.Filled.AutoAwesome, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.ai_sync_button))
+            }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FilterChip(selected = !hold, onClick = { hold = false }, label = { Text(stringResource(R.string.lyrics_sync_tap)) })
@@ -959,7 +990,7 @@ private fun modelHint(m: WhisperModel) = when (m) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, close: () -> Unit) {
+private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, startInSync: Boolean, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val installed by vm.installedModels.collectAsStateWithLifecycle()
     val hasCustom by vm.hasCustomModel.collectAsStateWithLifecycle()
@@ -970,6 +1001,8 @@ private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, close: () -> Unit) 
     var useCustom by rememberSaveable { mutableStateOf(false) }
     var language by rememberSaveable { mutableStateOf("auto") }
     var replace by rememberSaveable { mutableStateOf(true) }
+    // Sync: time the lyrics there, word for word as they are. Else write new ones.
+    var sync by rememberSaveable { mutableStateOf(startInSync && hasLines) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             vm.importModel(uri)
@@ -984,7 +1017,13 @@ private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, close: () -> Unit) 
         title = { Text(stringResource(R.string.ai_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.ai_intro), style = MaterialTheme.typography.bodySmall)
+                if (hasLines) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = sync, onClick = { sync = true }, label = { Text(stringResource(R.string.ai_mode_sync)) })
+                        FilterChip(selected = !sync, onClick = { sync = false }, label = { Text(stringResource(R.string.ai_mode_write)) })
+                    }
+                }
+                Text(stringResource(if (sync) R.string.ai_sync_intro else R.string.ai_intro), style = MaterialTheme.typography.bodySmall)
                 WhisperModel.entries.forEach { m ->
                     val on = !useCustom && chosen == m
                     val downloading = (state as? EditorViewModel.AiState.Downloading)?.takeIf { it.model == m }
@@ -1055,7 +1094,7 @@ private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, close: () -> Unit) 
                         FilterChip(selected = language == code, onClick = { language = code }, label = { Text(name) })
                     }
                 }
-                if (hasLines) {
+                if (hasLines && !sync) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = replace, onClick = { replace = true }, label = { Text(stringResource(R.string.lyrics_replace)) })
                         FilterChip(selected = !replace, onClick = { replace = false }, label = { Text(stringResource(R.string.lyrics_add)) })
@@ -1067,11 +1106,12 @@ private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, close: () -> Unit) 
         confirmButton = {
             TextButton(
                 onClick = {
-                    vm.transcribeLyrics(if (useCustom) null else chosen, language, replace || !hasLines)
+                    val model = if (useCustom) null else chosen
+                    if (sync) vm.syncLyricsWithAi(model, language) else vm.transcribeLyrics(model, language, replace || !hasLines)
                     close()
                 },
                 enabled = ready && !busy,
-            ) { Text(stringResource(R.string.ai_start)) }
+            ) { Text(stringResource(if (sync) R.string.ai_sync_start else R.string.ai_start)) }
         },
         dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.action_done)) } },
     )

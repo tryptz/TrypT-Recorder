@@ -16,9 +16,12 @@ import tf.monochrome.recorder.editor.export.MIX_SAMPLE_RATE
 import tf.monochrome.recorder.editor.export.MusicLinkAnalysis
 import tf.monochrome.recorder.editor.export.PlanResult
 import tf.monochrome.recorder.editor.model.Downsampler48to16
+import tf.monochrome.recorder.editor.model.LyricAligner
 import tf.monochrome.recorder.editor.model.LyricLine
 import tf.monochrome.recorder.editor.model.Project
 import tf.monochrome.recorder.editor.model.TranscriptLyrics
+import tf.monochrome.recorder.editor.model.TranscriptSegment
+import tf.monochrome.recorder.editor.model.durationUs
 
 /**
  * Writes a song's lyrics by listening to it, on the phone: the project's
@@ -36,11 +39,27 @@ class LyricsTranscriber(context: Context) {
 
     enum class Reason { NO_SOUND, TOO_LONG, BAD_MODEL, NO_ENGINE, FAILED }
 
-    /**
-     * Reports each stage's progress (0..1) to [onProgress]; throws
-     * [TranscribeError], or cancels — the model then stops within moments.
-     */
+    /** The song's lyrics as the model hears them: lines with their words' times. */
     suspend fun transcribe(project: Project, model: File, language: String, onProgress: (Stage, Float) -> Unit): List<LyricLine> {
+        val segments = hear(project, model, language, onProgress)
+        return withContext(Dispatchers.Default) { TranscriptLyrics.lines(segments) }
+    }
+
+    /**
+     * The project's own lyrics, word for word as they are, timed — lines and
+     * words — by where the model heard them ([LyricAligner]).
+     */
+    suspend fun sync(project: Project, model: File, language: String, onProgress: (Stage, Float) -> Unit): LyricAligner.Result {
+        val segments = hear(project, model, language, onProgress)
+        return withContext(Dispatchers.Default) { LyricAligner.align(project.lyrics, segments, project.durationUs) }
+    }
+
+    /**
+     * What the model hears in the song. Reports each stage's progress (0..1)
+     * to [onProgress]; throws [TranscribeError], or cancels — the model then
+     * stops within moments.
+     */
+    private suspend fun hear(project: Project, model: File, language: String, onProgress: (Stage, Float) -> Unit): List<TranscriptSegment> {
         val plan = (ExportPlanner.plan(project, ExportSettings(mode = ExportMode.AUDIO_ONLY)) as? PlanResult.Ok)?.plan
             ?: throw TranscribeError(Reason.NO_SOUND)
         if (plan.mixer == null) throw TranscribeError(Reason.NO_SOUND)
@@ -100,7 +119,7 @@ class LyricsTranscriber(context: Context) {
                 else -> throw TranscribeError(Reason.FAILED)
             }
             onProgress(Stage.LISTENING, 1f)
-            return withContext(Dispatchers.Default) { TranscriptLyrics.lines(WhisperTranscript.parse(bytes)) }
+            return WhisperTranscript.parse(bytes)
         } finally {
             native.freeJob(job)
             withContext(Dispatchers.IO + NonCancellable) { native.free(handle) }

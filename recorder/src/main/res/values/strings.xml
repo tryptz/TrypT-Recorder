@@ -182,6 +182,14 @@
     <string name="ai_language">Language of the song</string>
     <string name="ai_language_auto">Detect</string>
     <string name="ai_start">Transcribe</string>
+    <string name="ai_mode_sync">Sync my lyrics</string>
+    <string name="ai_mode_write">Write the lyrics</string>
+    <string name="ai_sync_intro">Keeps your words exactly as they are and times every line and every word to the song: the model listens, and your words take the times it heard them at. Lines you timed by hand are timed again. The song never leaves the phone.</string>
+    <string name="ai_sync_start">Sync</string>
+    <string name="ai_sync_button">Sync with AI</string>
+    <string name="ai_sync_hint">Or let AI time every line and word for you.</string>
+    <string name="ai_sync_nothing">None of the lyrics were heard in the song. Check the song and its language.</string>
+    <string name="ai_sync_doubtful">Synced, but only %1$d%% of the words were heard: check the times, the song and its language.</string>
     <string name="ai_downloading">Downloading %1$s</string>
     <string name="ai_stage_hearing">Getting the song ready…</string>
     <string name="ai_stage_listening">Listening…</string>
@@ -505,5 +513,9 @@
     <plurals name="ai_heard">
         <item quantity="one">%d line heard</item>
         <item quantity="other">%d lines heard</item>
+    </plurals>
+    <plurals name="ai_synced">
+        <item quantity="one">%1$d line synced · %2$d%% of the words heard</item>
+        <item quantity="other">%1$d lines synced · %2$d%% of the words heard</item>
     </plurals>
 </resources>

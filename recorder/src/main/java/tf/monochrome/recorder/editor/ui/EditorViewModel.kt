@@ -24,6 +24,7 @@ import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.CompositionPlayer
 import androidx.media3.effect.MultipleInputVideoGraph
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ import tf.monochrome.recorder.editor.export.MusicLinkTimeline
 import tf.monochrome.recorder.editor.ai.LyricsTranscriber
 import tf.monochrome.recorder.editor.ai.WhisperModel
 import tf.monochrome.recorder.editor.ai.WhisperModelStore
+import tf.monochrome.recorder.editor.model.LyricAligner
 import tf.monochrome.recorder.editor.model.LyricFormat
 import tf.monochrome.recorder.editor.model.LyricFormats
 import tf.monochrome.recorder.editor.model.VisualLink
@@ -513,6 +515,61 @@ class EditorViewModel(app: Application, private val projectId: String) : Android
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "lyrics transcription", e)
+                message.value = context.getString(R.string.ai_error_failed)
+            } finally {
+                _ai.value = AiState.Idle
+            }
+        }
+    }
+
+    /**
+     * Times the lyrics already in the project — their words kept exactly —
+     * by where [model] hears them in the song: every line and every word.
+     * One undo step. Says so when too little of them was heard to trust.
+     */
+    fun syncLyricsWithAi(model: WhisperModel?, language: String) {
+        val draft = project ?: return
+        if (aiJob?.isActive == true || draft.lyrics.lines.none { it.text.isNotBlank() }) return
+        val context = getApplication<Application>()
+        val file = if (model == null) modelStore.custom else modelStore.file(model)
+        aiJob = viewModelScope.launch {
+            _ai.value = AiState.Working(LyricsTranscriber.Stage.HEARING, 0f)
+            try {
+                val result = LyricsTranscriber(context).sync(draft, file, language) { stage, p ->
+                    _ai.value = AiState.Working(stage, p)
+                }
+                if (result.matched <= 0f) {
+                    message.value = context.getString(R.string.ai_sync_nothing)
+                } else {
+                    // Only onto lines still as they were heard: one edited while the
+                    // model listened keeps the edit, and its own times.
+                    val timed = result.lyrics.lines.associateBy { it.id }
+                    edit { p ->
+                        p.copy(lyrics = p.lyrics.copy(lines = p.lyrics.lines.map { line ->
+                            timed[line.id]?.takeIf { it.text == line.text } ?: line
+                        }))
+                    }
+                    val percent = (result.matched * 100).roundToInt()
+                    message.value = if (result.matched < LyricAligner.TRUSTED_SHARE) {
+                        context.getString(R.string.ai_sync_doubtful, percent)
+                    } else {
+                        context.resources.getQuantityString(R.plurals.ai_synced, result.lyrics.syncedCount, result.lyrics.syncedCount, percent)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LyricsTranscriber.TranscribeError) {
+                message.value = context.getString(
+                    when (e.reason) {
+                        LyricsTranscriber.Reason.NO_SOUND -> R.string.ai_error_no_sound
+                        LyricsTranscriber.Reason.TOO_LONG -> R.string.ai_error_too_long
+                        LyricsTranscriber.Reason.BAD_MODEL -> R.string.ai_error_not_model
+                        LyricsTranscriber.Reason.NO_ENGINE -> R.string.ai_error_engine
+                        LyricsTranscriber.Reason.FAILED -> R.string.ai_error_failed
+                    },
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "lyrics sync", e)
                 message.value = context.getString(R.string.ai_error_failed)
             } finally {
                 _ai.value = AiState.Idle

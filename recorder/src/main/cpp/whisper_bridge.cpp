@@ -35,9 +35,12 @@ std::string transcribe(whisper_context* ctx, const float* samples, int count,
     p.language = language;
     p.detect_language = false;
     p.translate = false;
-    // A song repeats itself; carrying the last lines in as a prompt makes a
-    // model more likely to loop on them through a part it cannot hear.
+    // Each stretch heard on its own (OpenAI's condition_on_previous_text off).
+    // A song repeats itself; fed the lines before as a prompt, a model loops
+    // on them through a part it cannot hear. `no_context` alone only keeps out
+    // an earlier run's text: within a run, n_max_text_ctx 0 is what stops it.
     p.no_context = true;
+    p.n_max_text_ctx = 0;
     p.single_segment = false;
     p.print_special = false;
     p.print_progress = false;
