@@ -17,8 +17,8 @@ internal object WhisperNative {
 
     external fun systemInfo(): String
 
-    /** The model at [path], or 0 if it could not be read as one. */
-    external fun load(path: String): Long
+    /** The model at [path] with its alignment [heads] ([AlignmentHeads.code]), or 0 if it could not be read as one. */
+    external fun load(path: String, heads: Int): Long
 
     external fun free(model: Long)
 

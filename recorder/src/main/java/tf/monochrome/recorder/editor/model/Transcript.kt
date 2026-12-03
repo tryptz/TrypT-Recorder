@@ -10,7 +10,7 @@ import kotlin.math.sin
  * them — a time for each word. Engine-neutral, so the rules below hold for
  * any on-device model.
  */
-data class TranscriptWord(val text: String, val startUs: Long)
+data class TranscriptWord(val text: String, val startUs: Long, val endUs: Long = startUs)
 
 data class TranscriptSegment(
     val startUs: Long,
@@ -18,6 +18,68 @@ data class TranscriptSegment(
     val text: String,
     val words: List<TranscriptWord> = emptyList(),
 )
+
+/**
+ * Settles the word times of a transcript from a model that times each word
+ * by where its attention moved on from it (whisper.cpp's alignment heads, the
+ * method behind OpenAI's own Whisper word timestamps). A word runs from the
+ * end of the word before to its own end, so a pause before it is counted in
+ * its time, and it would light up early. Pure, so the rules are held by JVM
+ * tests (TranscriptTest).
+ *
+ *  - **A typical word** lasts the median of the words' lengths, at most
+ *    [MAX_MEDIAN_US].
+ *  - **A word longer than twice that** starts that long before it ends: the
+ *    rest was the pause before it. OpenAI's Whisper does this where a
+ *    sentence or a segment starts; here every word but a line's last gets it,
+ *    because a song is written down with little punctuation to tell where a
+ *    pause was. A line's last word keeps its length: that is where a note is
+ *    held.
+ *  - **A line** starts on its first word and ends with its last — lasting at
+ *    least a typical word — unless the model's own segment time is half a
+ *    second inside the words' (as OpenAI's Whisper prefers it then).
+ */
+object WordTiming {
+    const val MAX_MEDIAN_US = 700_000L
+    private const val SEGMENT_TRUST_US = 500_000L
+
+    fun settle(segments: List<TranscriptSegment>): List<TranscriptSegment> {
+        val lengths = segments.flatMap { s -> s.words.map { it.endUs - it.startUs } }.filter { it > 0 }.sorted()
+        if (lengths.isEmpty()) return segments
+        val middle = lengths.size / 2
+        val median = (if (lengths.size % 2 == 1) lengths[middle] else (lengths[middle - 1] + lengths[middle]) / 2)
+            .coerceAtMost(MAX_MEDIAN_US)
+        val longest = median * 2
+        return segments.map { s ->
+            if (s.words.isEmpty()) return@map s
+            var previous = Long.MIN_VALUE
+            val words = s.words.mapIndexed { i, w ->
+                val trimmed = if (i < s.words.lastIndex || s.words.size == 1) maxOf(w.startUs, w.endUs - longest) else w.startUs
+                val start = maxOf(trimmed, previous)
+                previous = start
+                w.copy(startUs = start, endUs = maxOf(w.endUs, start))
+            }.toMutableList()
+            val first = words.first()
+            val moved = maxOf(0L, minOf(first.endUs - median, s.startUs))
+            val trusted = s.startUs < first.endUs && s.startUs - SEGMENT_TRUST_US > first.startUs &&
+                (words.size == 1 || words[1].startUs >= moved)
+            val start = if (trusted) {
+                words[0] = first.copy(startUs = moved)
+                moved
+            } else {
+                first.startUs
+            }
+            val last = words.last()
+            val end = if (s.endUs > last.startUs && s.endUs + SEGMENT_TRUST_US < last.endUs) {
+                words[words.lastIndex] = last.copy(endUs = maxOf(last.startUs + median, s.endUs))
+                s.endUs
+            } else {
+                last.endUs
+            }
+            s.copy(startUs = start, endUs = maxOf(end, last.startUs + median), words = words)
+        }
+    }
+}
 
 /**
  * Turns a transcript into lyric lines. Pure, so the rules are held by JVM

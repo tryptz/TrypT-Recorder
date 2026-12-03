@@ -422,7 +422,7 @@ private fun LinesTab(
         LinesDialog.AI, LinesDialog.AI_SYNC -> AiDialog(
             vm,
             hasLines = lyrics.lines.any { it.text.isNotBlank() },
-            startInSync = dialog == LinesDialog.AI_SYNC || lyrics.lines.any { it.text.isNotBlank() },
+            startInSync = dialog == LinesDialog.AI_SYNC,
             close = { dialog = LinesDialog.NONE },
         )
         LinesDialog.SPEED -> SpeedDialog(close = { dialog = LinesDialog.NONE }) { speed ->
@@ -1001,7 +1001,8 @@ private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, startInSync: Boolea
     var useCustom by rememberSaveable { mutableStateOf(false) }
     var language by rememberSaveable { mutableStateOf("auto") }
     var replace by rememberSaveable { mutableStateOf(true) }
-    // Sync: time the lyrics there, word for word as they are. Else write new ones.
+    // Write: hear the words and time each one, in one pass (the usual way).
+    // Sync: keep the lyrics there, word for word, and time them instead.
     var sync by rememberSaveable { mutableStateOf(startInSync && hasLines) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -1019,8 +1020,8 @@ private fun AiDialog(vm: EditorViewModel, hasLines: Boolean, startInSync: Boolea
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (hasLines) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = sync, onClick = { sync = true }, label = { Text(stringResource(R.string.ai_mode_sync)) })
                         FilterChip(selected = !sync, onClick = { sync = false }, label = { Text(stringResource(R.string.ai_mode_write)) })
+                        FilterChip(selected = sync, onClick = { sync = true }, label = { Text(stringResource(R.string.ai_mode_sync)) })
                     }
                 }
                 Text(stringResource(if (sync) R.string.ai_sync_intro else R.string.ai_intro), style = MaterialTheme.typography.bodySmall)

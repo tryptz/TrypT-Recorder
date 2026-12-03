@@ -497,7 +497,10 @@ class EditorViewModel(app: Application, private val projectId: String) : Android
                 } else {
                     edit { p ->
                         val l = p.lyrics
-                        p.copy(lyrics = if (replace || l.lines.isEmpty()) l.copy(lines = lines) else l.copy(lines = l.lines + lines))
+                        val written = if (replace || l.lines.isEmpty()) l.copy(lines = lines) else l.copy(lines = l.lines + lines)
+                        // Every word was timed: show it, word by word.
+                        val timed = lines.any { it.words.isNotEmpty() }
+                        p.copy(lyrics = if (timed) written.copy(style = written.style.copy(karaoke = true)) else written)
                     }
                     message.value = context.resources.getQuantityString(R.plurals.ai_heard, lines.size, lines.size)
                 }

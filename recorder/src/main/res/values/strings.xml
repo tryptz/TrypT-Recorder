@@ -161,7 +161,7 @@
     <string name="tool_lyrics">Lyrics</string>
     <string name="ai_chip">AI</string>
     <string name="ai_title">Transcribe with AI</string>
-    <string name="ai_intro">Whisper listens to the song on this phone and writes the lyrics with their timing, word by word. The song never leaves the phone: only the model is downloaded, once. Singing is harder than speech, so check the lines it writes.</string>
+    <string name="ai_intro">Whisper listens to the song on this phone and, in one pass, writes the lyrics and times every word where it hears it sung. Karaoke is switched on, so the words light up as they are sung. The song never leaves the phone: only the model is downloaded, once. Singing is harder than speech, so check the lines it writes.</string>
     <string name="ai_note">Bigger models hear singing better but take longer. A song takes about as long as itself on Base on a recent phone.</string>
     <string name="ai_model_tiny">Tiny</string>
     <string name="ai_model_base">Base</string>

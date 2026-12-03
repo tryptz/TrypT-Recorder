@@ -31,13 +31,11 @@ Java_tf_monochrome_recorder_editor_ai_WhisperNative_systemInfo(JNIEnv* env, jobj
     return env->NewStringUTF(whisper_print_system_info());
 }
 
-// The model file at `path`, on the CPU; 0 if it cannot be read as a model.
+// The model file at `path`, on the CPU, with the alignment heads `heads`
+// names (see recorder::load); 0 if it cannot be read as a model.
 JNIEXPORT jlong JNICALL
-Java_tf_monochrome_recorder_editor_ai_WhisperNative_load(JNIEnv* env, jobject, jstring path) {
-    whisper_context_params params = whisper_context_default_params();
-    params.use_gpu = false;
-    whisper_context* ctx = whisper_init_from_file_with_params(utf(env, path).c_str(), params);
-    return reinterpret_cast<jlong>(ctx);
+Java_tf_monochrome_recorder_editor_ai_WhisperNative_load(JNIEnv* env, jobject, jstring path, jint heads) {
+    return reinterpret_cast<jlong>(recorder::load(utf(env, path).c_str(), heads));
 }
 
 JNIEXPORT void JNICALL

@@ -9,7 +9,7 @@ repository; this repository is its standalone home.
 ## Build and test
 
 ```
-./gradlew :recorder:testDebugUnitTest    # 439 JVM tests, no device
+./gradlew :recorder:testDebugUnitTest    # 450 JVM tests, no device
 ./gradlew :recorder:lintDebug            # clean: 0 errors, 0 warnings
 ./gradlew :recorder:assembleDebug        # signed with the committed recorder/debug.keystore
 ./gradlew :recorder:assembleRelease      # R8-minified, ~12 MB (whisper.cpp is ~4.7 MB of it)
@@ -660,14 +660,48 @@ a phone, inside the editor rather than beside it.
   repeats itself, and a model fed the lines before loops on them through a
   part it cannot hear. In whisper.cpp that is `n_max_text_ctx = 0`;
   `no_context` alone only keeps out an earlier run's text, which the first
-  version took for the same thing. Non-speech tokens are suppressed, and
-  every token gets a time. `TranscriptLyrics` then drops what is not lyrics — sound
+  version took for the same thing. Non-speech tokens are suppressed.
+  `TranscriptLyrics` then drops what is not lyrics — sound
   labels, ♪, the sign-offs models invent over music ("Thank you for
   watching") — cuts a line repeated more than four times in a row (a
   loop), splits long lines near their middle by word time, and keeps the
   word times for karaoke.
+- **One pass writes the words and times each one** — the usual way, and
+  what the AI button does first. whisper.cpp's alignment heads (its DTW
+  token timestamps) read, in the same pass, where in the sound the model's
+  attention was as it wrote each token; its own timestamp guesses are only
+  the fallback. Measured on the JFK sample, the guesses put a word after a
+  pause up to 1.3 s early on Base; with the heads every word lands within
+  about half a second, 0.3 s on average.
+  - *The heads are the model's own.* Each Whisper size listens with
+    different heads, so whisper.cpp has a preset per size; the app tells the
+    size from the model file's header (vocabulary, layers, mel bands:
+    `WhisperRules.alignmentHeads`), so a model picked from the phone gets
+    them too. Large v1 and v2 share a shape but not their heads, and
+    distilled models have none: those fall back to the guesses.
+  - *Flash attention is off when the heads are on*: whisper.cpp cannot read
+    attention through it, and silently drops the heads if both are asked
+    for. It makes a transcription somewhat slower; how much on a phone is
+    for the device checklist.
+  - *What the time means.* whisper.cpp gives each token the moment the
+    heads moved on from it — where it ends — so the bridge starts a word
+    where the one before ended, as OpenAI's Whisper reads the same
+    alignment (the host test showed it: taken as starts, every word came out
+    0.2–0.7 s late). Punctuation stays with its word but not in its time: a
+    comma before a pause would stretch the word over it.
+  - *A pause goes to the word after it*, which would light up early.
+    `WordTiming` trims it as OpenAI's Whisper does — a word is at most twice
+    a typical word long (the median, at most 0.7 s), measured back from its
+    end — but for every word, not only where a sentence or segment starts:
+    songs come with little punctuation. A line's last word is left alone,
+    as that is where a note is held. Lines start on their first word and end
+    with their last. A long held note in the middle of a line starts late by
+    what is over twice a typical word — the trade made for not lighting
+    words during pauses.
+  - *Karaoke is switched on* when the model times the words it writes.
 - **Syncing lyrics the owner has keeps their words, not the model's**
-  (`LyricAligner`). Whisper mishears singing; the owner's text is right but
+  (the second choice in the AI dialog, and Sync with AI in the Sync tab;
+  `LyricAligner`). Whisper mishears singing; the owner's text is right but
   untimed. So the model's words are only a timeline: the lyrics' words are
   matched to them in order (Needleman–Wunsch), loosely — lowercase letters
   and digits, alike if half their letters agree in order (difflib's ratio,
@@ -699,8 +733,12 @@ a phone, inside the editor rather than beside it.
   backups. Threads: half the cores, two to four (the fast cores).
 - **Checked off the phone**: `recorder_whisper_test` (host, below) builds the
   same bridge against the vendored source and transcribes whisper.cpp's JFK
-  sample with the Tiny model — the text, 22 word times in order, and a
-  cancelled run that stops at once. Not run on a phone, and not measured on
+  sample, with and without the alignment heads — the same 22 words in order
+  both ways, each word before one of the sample's four pauses ending within
+  half a second of where the pause starts (0.3 s on average), and a
+  cancelled run that stops at once. Run with Tiny and with Base. Base's real
+  output is also a JVM test of `WordTiming` (WordTimingTest), scored against
+  where the sample's pauses end. Not run on a phone, and not measured on
   singing: songs are harder than speech, and how well each model hears
   them is for the device checklist.
 - **Retiming for a nightcore edit divides every time by the speed**: lyrics
@@ -821,7 +859,8 @@ Host tests: `recorder_whisper_test` transcribes a real recording when given
 a model and a 16 kHz WAV (it passes with a note otherwise):
 `WHISPER_TEST_MODEL=ggml-tiny-q5_1.bin WHISPER_TEST_WAV=jfk.wav ctest --test-dir /tmp/dsp`
 (the model from huggingface.co/ggerganov/whisper.cpp, the WAV from
-whisper.cpp's `samples/`). And `recorder_mixer_test` and `recorder_dsp_test`, which covers each
+whisper.cpp's `samples/`; with Base add `WHISPER_TEST_HEADS=4`, the model's
+alignment-heads code from `whisper_bridge.h`). And `recorder_mixer_test` and `recorder_dsp_test`, which covers each
 fix above (its limiter attack, wet/dry and Stereo checks were run against the
 code before the fix and failed). Run them with
 `cmake -S recorder/src/main/cpp -B /tmp/dsp -G Ninja && cmake --build /tmp/dsp && ctest --test-dir /tmp/dsp`.
@@ -1032,10 +1071,13 @@ emulator, so none of it has run on a phone. Before a release, check at least:
       format and read it in another app.
 - [ ] Lyrics by AI: download Base (progress, cancel half-way — nothing left
       in `whisper-models/`), then transcribe a song in English and one in
-      Japanese with the language on Detect: lines land with word times
-      (karaoke follows the singing), no "Thank you for watching" or [Music];
+      Japanese with the language on Detect: lines land with word times,
+      karaoke is switched on and each word lights as it is sung — after an
+      instrumental break too, and on a held note (late by how much?); no
+      "Thank you for watching" or [Music];
       cancel while listening stops within a second or two; the time it takes
-      for a 3-minute song on Tiny, Base and Small (logcat), and the memory;
+      for a 3-minute song on Tiny, Base and Small (logcat), and the memory
+      (the alignment heads turn flash attention off);
       Large v3 Turbo on a phone with 8 GB or more; a model file picked from
       the phone, and a wrong file refused; airplane mode — a downloaded
       model still works; a release build (R8) transcribes as the debug does.

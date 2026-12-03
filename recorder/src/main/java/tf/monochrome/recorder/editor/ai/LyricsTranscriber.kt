@@ -2,6 +2,7 @@ package tf.monochrome.recorder.editor.ai
 
 import android.content.Context
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -21,14 +22,17 @@ import tf.monochrome.recorder.editor.model.LyricLine
 import tf.monochrome.recorder.editor.model.Project
 import tf.monochrome.recorder.editor.model.TranscriptLyrics
 import tf.monochrome.recorder.editor.model.TranscriptSegment
+import tf.monochrome.recorder.editor.model.WordTiming
 import tf.monochrome.recorder.editor.model.durationUs
 
 /**
- * Writes a song's lyrics by listening to it, on the phone: the project's
- * mixed soundtrack — what the export would sound like — made 16 kHz mono
- * ([Downsampler48to16]), heard by a Whisper model through whisper.cpp
- * ([WhisperNative]), and turned into timed lines with word times
- * ([TranscriptLyrics]). Nothing leaves the phone.
+ * Writes a song's lyrics by listening to it, on the phone, in one pass: the
+ * project's mixed soundtrack — what the export would sound like — made
+ * 16 kHz mono ([Downsampler48to16]), heard by a Whisper model through
+ * whisper.cpp ([WhisperNative]) that writes the words and times each one by
+ * where it listened ([WhisperRules.alignmentHeads], [WordTiming]), and turned
+ * into timed lines with word times ([TranscriptLyrics]). Nothing leaves the
+ * phone.
  */
 class LyricsTranscriber(context: Context) {
     private val app = context.applicationContext
@@ -92,7 +96,16 @@ class LyricsTranscriber(context: Context) {
         } catch (e: UnsatisfiedLinkError) {
             throw TranscribeError(Reason.NO_ENGINE)
         }
-        val handle = withContext(Dispatchers.IO) { native.load(model.absolutePath) }
+        val handle = withContext(Dispatchers.IO) {
+            // Which heads time its words: told from the file's first bytes. A
+            // file that cannot be read fails to load below, as a bad model.
+            val header = runCatching {
+                RandomAccessFile(model, "r").use { f ->
+                    ByteArray(minOf(f.length(), WhisperRules.HEADER_BYTES.toLong()).toInt()).also { f.readFully(it) }
+                }
+            }.getOrDefault(ByteArray(0))
+            native.load(model.absolutePath, WhisperRules.alignmentHeads(header).code)
+        }
         if (handle == 0L) throw TranscribeError(Reason.BAD_MODEL)
         val job = native.newJob()
         try {
@@ -119,7 +132,7 @@ class LyricsTranscriber(context: Context) {
                 else -> throw TranscribeError(Reason.FAILED)
             }
             onProgress(Stage.LISTENING, 1f)
-            return WhisperTranscript.parse(bytes)
+            return WordTiming.settle(WhisperTranscript.parse(bytes))
         } finally {
             native.freeJob(job)
             withContext(Dispatchers.IO + NonCancellable) { native.free(handle) }
